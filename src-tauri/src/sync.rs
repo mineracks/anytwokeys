@@ -565,7 +565,7 @@ pub async fn files(st: &State, keep_all: bool, mut budget: usize, have: impl Fn(
     let mut out = Files::default();
     // what the host holds, by file
     let mut held: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for name in list(&st.url, &keys).await?.into_keys().filter(|n| n.starts_with("a/")) { if let Some((base, _)) = name.rsplit_once('/') { held.entry(base.to_string()).or_default().push(name); } }
+    for name in list(&st.url, &keys).await.map_err(|e| format!("listing the host's files: {e}"))?.into_keys().filter(|n| n.starts_with("a/")) { if let Some((base, _)) = name.rsplit_once('/') { held.entry(base.to_string()).or_default().push(name); } }
     let named: BTreeMap<String, &String> = refs.keys().map(|h| (keys.name_of("a", h), h)).collect();
     // send what this device holds and the host lacks
     for (base, hash) in &named {
@@ -581,7 +581,7 @@ pub async fn files(st: &State, keep_all: bool, mut budget: usize, have: impl Fn(
             let name = format!("{base}/{i}");
             if held.get(base).map(|h| h.contains(&name)).unwrap_or(false) { continue; }
             if budget == 0 { done = false; break; }
-            match put(&st.url, &keys, &name, 0, piece).await { Ok(()) => {} Err(e) if e == "conflict" => {} Err(e) => return Err(e) }   // a clash here is another device sending the same piece
+            match put(&st.url, &keys, &name, 0, piece).await { Ok(()) => {} Err(e) if e == "conflict" => {} Err(e) => return Err(format!("sending piece {} of {} of a file of {} KB, after {} file(s) sent whole: {e}", i + 1, pieces.len(), bytes.len() / 1024, out.sent)) }   // a clash here is another device sending the same piece
             budget -= 1;
         }
         if done { out.sent += 1; } else { out.waiting += 1; }
@@ -589,10 +589,10 @@ pub async fn files(st: &State, keep_all: bool, mut budget: usize, have: impl Fn(
     // fetch what the host holds and this device lacks: every thumbnail, and whole files where everything is kept
     for (base, hash) in &named {
         if have(hash) || !held.contains_key(base) || !(refs[*hash] || keep_all) { continue; }
-        if let Some(bytes) = download(st, hash).await? { if keep(hash, &bytes).is_ok() { out.fetched += 1; } }   // a file still being sent by its device fails its hash: next time
+        if let Some(bytes) = download(st, hash).await.map_err(|e| format!("fetching a file: {e}"))? { if keep(hash, &bytes).is_ok() { out.fetched += 1; } }   // a file still being sent by its device fails its hash: next time
     }
     // a file the profile no longer names anywhere leaves the host
-    for (base, names) in &held { if !named.contains_key(base) { for n in names { del(&st.url, &keys, n).await?; } out.removed += 1; } }
+    for (base, names) in &held { if !named.contains_key(base) { for n in names { del(&st.url, &keys, n).await.map_err(|e| format!("removing a file the profile no longer names: {e}"))?; } out.removed += 1; } }
     Ok(out)
 }
 
