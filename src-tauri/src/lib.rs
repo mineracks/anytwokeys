@@ -10,12 +10,14 @@ mod muun;
 mod liquid;
 mod activity;
 mod provenance;
+mod quantum;
 mod records;
 mod cycle;
 mod transfers;
 mod net;
 mod signers;
 mod attach;
+mod canokey;
 mod cards;
 mod chain;
 mod db;
@@ -248,6 +250,7 @@ fn sync_host() -> String { wallet::load().ok().map(|s| s.settings.vss).filter(|u
 fn sync_card(reader: &str, pin: &str, create: bool) -> R<(sync::CardRef, [u8; 32])> {
     let card = cards::list().map_err(|e| e.to_string())?.into_iter().find(|c| c.reader == reader).ok_or("that key is no longer plugged in")?;
     let pubkey = card.pubkey.clone().ok_or("that key has no signing key on it yet: set it up first")?;
+    if !card.secrets { return Err(cards::CardError::NoPrivate.to_string()); }   // said before its PIN is asked for
     let secret = cards::seal_key(reader, pin, create).map_err(|e| e.to_string())?.ok_or("this key carries no profiles: it has never been added to one")?;
     Ok((sync::CardRef { name: card_name(&pubkey, card.serial), pubkey, added: now(), stale: false }, secret))
 }
@@ -2298,13 +2301,18 @@ async fn vault_sync(name: String) -> R<Snapshot> {
             return Ok(Snapshot { stale: String::new(), coins: Vec::new(), balance, height: 0, history: Vec::new(), servers,
                 receive: sp.address.clone(), receive_index: 0, rotating: false, next_change: 0, gap: 0 });
         }
+        chain::fresh_start();
         let v = sp_discover(&s, v, &servers)?;
         let sc = wallet::scan(&v, &servers, s.settings.gap)?;
+        // The server did not answer and the scan was read from what is kept (chain.rs). That is this vault as last
+        // read — unless nothing is kept for it, which is not an empty vault but a vault never read on this computer.
+        let stale = chain::fell_back().unwrap_or_default();
+        if !stale.is_empty() && sc.history.is_empty() { return Err(format!("nothing is kept on this computer for this vault yet, and the server did not answer ({stale})")); }
         let balance = sc.coins.iter().map(|c| c.value).sum();
-        let height = chain::height(&servers).unwrap_or(0);
+        let height = chain::height(&servers).ok().or_else(|| chain::height_last(&servers)).unwrap_or(0);
         let (n, sm, nc, smc) = (sc.next, sc.scan_max, sc.next_change, sc.scan_max_change);
         // the store is written only when the scan moved something: a sync that finds the vault as it was costs no write
-        if (v.next, v.scan_max, v.next_change, v.scan_max_change) != (n, sm, nc, smc) {
+        if stale.is_empty() && (v.next, v.scan_max, v.next_change, v.scan_max_change) != (n, sm, nc, smc) {
             wallet::update(|s| if let Some(vm) = s.vaults.iter_mut().find(|x| x.name == v.name) { vm.next = n; vm.scan_max = sm; vm.next_change = nc; vm.scan_max_change = smc; })?;
         }
         if let Some(i) = s.vaults.iter().position(|x| x.name == v.name) { watch::log(&format!("sync vault {}: {} ms, {} txs", i + 1, started.elapsed().as_millis(), sc.history.len())); }
@@ -2313,7 +2321,7 @@ async fn vault_sync(name: String) -> R<Snapshot> {
         let mut history: Vec<HistoryRow> = sc.history.into_iter().map(|(txid, height, index)| HistoryRow { txid, height, index }).collect();
         history.sort_by_key(|h| if h.height <= 0 { i32::MAX } else { h.height });
         history.dedup_by(|a, b| a.txid == b.txid);
-        Ok(Snapshot { stale: String::new(), coins: sc.coins, balance, height, history, servers, receive, receive_index, rotating: wallet::rotates(&v), next_change: sc.next_change, gap: s.settings.gap })
+        Ok(Snapshot { stale, coins: sc.coins, balance, height, history, servers, receive, receive_index, rotating: wallet::rotates(&v), next_change: sc.next_change, gap: s.settings.gap })
     }).await
 }
 
@@ -2417,7 +2425,7 @@ async fn spend_build_own(name: String, coins: Vec<String>, count: u32, amounts: 
 fn legacy_prev_txs(v: &Vault, servers: &chain::Servers, b: wallet::Built) -> R<wallet::Built> {
     if !wallet::legacy(v) { return Ok(b); }
     use std::str::FromStr;
-    let ids: Vec<bitcoin::Txid> = b.chosen.iter().filter_map(|op| op.split(':').next().and_then(|t| bitcoin::Txid::from_str(t).ok())).collect();
+    let ids: Vec<bitcoin::Txid> = b.chosen.iter().filter_map(|op| op.split(':').next().and_then(|t| t.parse::<bitcoin::Txid>().ok())).collect();
     let txs = chain::transactions(servers, &ids)?;
     Ok(wallet::Built { psbt: wallet::attach_prev_txs(&b.psbt, &txs)?, ..b })
 }
@@ -3244,6 +3252,45 @@ async fn report_pdf(title: String, subtitle: String, blocks: Vec<BlockIn>, file:
     Ok(path.display().to_string())
 }
 
+#[derive(Serialize)]
+struct Exposure { /// false: a wallet with nothing on this chain to assess (Spark, Liquid, an exchange, a node, a statement)
+    applies: bool, rows: Vec<quantum::Row>, threshold: usize, keys: usize,
+    /// how one address's keys relate to the next: "tweak" (this app's rotating card keys) · "bip32" (extended keys) · "fixed" (one address)
+    scheme: &'static str,
+    /// keys of an extended-key vault that are the same at every address (a card in a mixed vault)
+    fixed_keys: usize }
+
+/// Which addresses of this vault have their public keys published, from the transactions the sync already read
+/// (quantum.rs has the definition). `history` is the vault's, as the screen holds it: (txid, height, index).
+#[tauri::command]
+async fn vault_exposure(name: String, history: Vec<(String, i32, u32)>) -> R<Exposure> {
+    block(move || {
+        let s = wallet::load()?;
+        let v = s.vaults.iter().find(|v| v.name == name).ok_or("no such vault")?.clone();
+        if v.spark.is_some() || v.liquid.is_some() || v.exchange.is_some() || v.node.is_some() || v.statement.is_some() {
+            return Ok(Exposure { applies: false, rows: Vec::new(), threshold: 0, keys: 0, scheme: "", fixed_keys: 0 });
+        }
+        let ext = match &v.ext { Some(e) => wallet::ext_parse(e).ok().flatten(), None => None };
+        let (threshold, keys, scheme, fixed_keys) = match (&ext, v.watch.is_some(), v.muun.is_some()) {
+            (Some(i), _, _) => (i.threshold, i.keys.len(), "bip32", i.keys.iter().filter(|k| k.fixed).count()),
+            (None, true, _) => (1, 1, "bip32", 0),
+            (None, _, true) => (2, 2, "bip32", 0),
+            _ => (v.threshold, v.keys.len(), if wallet::cc_of(&v).is_some() { "tweak" } else { "fixed" }, 0),
+        };
+        let mut idx: Vec<u32> = history.iter().map(|(_, _, i)| *i).collect(); idx.sort_unstable(); idx.dedup();
+        let scripts = idx.iter().map(|&i| wallet::script_at(&v, i).map(|sp| (i, sp))).collect::<R<Vec<_>>>()?;
+        let mut seen = std::collections::HashSet::new();
+        let ids = history.iter().filter(|(t, _, _)| seen.insert(t.clone())).map(|(t, _, _)| t.parse::<bitcoin::Txid>().map_err(|e| e.to_string())).collect::<R<Vec<_>>>()?;
+        let confirmed: std::collections::HashSet<bitcoin::Txid> = history.iter().filter(|(_, h, _)| *h > 0).filter_map(|(t, _, _)| t.parse::<bitcoin::Txid>().ok()).collect();
+        let txs = chain::transactions_kept(&wallet::servers_for(&s, &v.network), &v.network, &ids, &|i| confirmed.contains(i))?;
+        let by_id: std::collections::HashMap<bitcoin::Txid, bitcoin::Transaction> = ids.into_iter().zip(txs).collect();
+        // the keys in each address's script, where this vault's kind lets them be listed (card vaults, extended-key vaults)
+        let listable = v.watch.is_none() && v.muun.is_none();
+        let rows = quantum::classify(&scripts, &history, &by_id, |i| if listable { wallet::keys_at(&v, i).ok() } else { None });
+        Ok(Exposure { applies: true, rows, threshold, keys, scheme, fixed_keys })
+    }).await
+}
+
 /// An address's balance over time, as the flow of each transaction that touched it (see activity::address_flow).
 #[tauri::command]
 async fn address_flow(name: String, index: u32, history: Vec<(String, i32)>) -> R<Vec<activity::Flow>> {
@@ -3553,6 +3600,7 @@ async fn lock_add_card(reader: String, pin: String) -> R<LockStatus> {
         lockbox::key()?;
         let card = cards::list().map_err(|e| e.to_string())?.into_iter().find(|c| c.reader == reader).ok_or("that key is no longer plugged in")?;
         let pubkey = card.pubkey.clone().ok_or("that key has no signing key on it yet")?;
+        if !card.secrets { return Err(cards::CardError::NoPrivate.to_string()); }   // said before its PIN is asked for
         let secret = cards::seal_key(&reader, &pin, true).map_err(|e| e.to_string())?.ok_or("the key would not keep a secret")?;
         lockbox::add_card(&pubkey, &card_name(&pubkey, card.serial), &secret, now())?;
         lock_state(None)
@@ -4008,7 +4056,7 @@ fn provenance_all_inner() -> R<ProvAll> {
         let Some(seen) = s.seen.get(&v.name) else { continue };
         if seen.txs.is_empty() { continue; }
         let history: Vec<(String, i32)> = seen.txs.iter().map(|(t, h)| (t.clone(), *h)).collect();
-        let Ok(ids) = history.iter().map(|(t, _)| bitcoin::Txid::from_str(t)).collect::<Result<Vec<_>, _>>() else { skipped.push(v.name.clone()); continue };
+        let Ok(ids) = history.iter().map(|(t, _)| t.parse::<bitcoin::Txid>()).collect::<Result<Vec<_>, _>>() else { skipped.push(v.name.clone()); continue };
         let confirmed: std::collections::HashSet<bitcoin::Txid> = ids.iter().zip(&history).filter(|(_, (_, h))| *h > 0).map(|(i, _)| *i).collect();
         let servers = wallet::servers_for(&s, &v.network);
         let got = match chain::transactions_kept(&servers, &v.network, &ids, &|i| confirmed.contains(i)) { Ok(t) => t, Err(e) => { watch::log(&format!("provenance: {} skipped: {e}", v.name)); skipped.push(v.name.clone()); continue } };
@@ -4438,7 +4486,7 @@ pub fn run() {
             });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![search_all, profiles_list, profile_open, profile_close, profile_create, profile_update, profile_delete, profile_picture_pick, guard_displays, guard_sharing, guard_override, vault_move_start, move_land, persona_generate, persona_defaults, transfer_answer, transfer_links, device_key_read, device_key_file, vault_create_signers, net_offline, drill_every, cost_method_set, vault_cost_method, vault_ext_rewrite, cards_other, prices_series, perf_log, cycle_curve, cycle_now, cycle_marks, location_status, location_preview, location_now, place_search, ctx_set, tx_map, tx_pdf, lock_status, lock_start, lock_open_mac, lock_open_card, lock_now, lock_add_card, lock_remove_card, lock_settings, open_url, vault_activity, tx_detail, node_status, device_locale, contact_save, contact_delete, contact_used, vault_receive_address, vault_key_seen, key_form_seen, vault_pdf, vault_shares_pdf, record_pdf, address_flow, report_pdf, notify_test, spend_ceremony, spend_qr, spend_pdf, spend_import, seal_status, seal_write, seal_read, seal_unlock, seal_adopt, seal_preview, seal_restore, label_set, note_set, attach_paths, attach_pick, attach_bytes, attach_remove, attach_open, attach_have, attach_thumb, attach_fetch, icon_fetch, labels_sync, labels_export, labels_import, bsms_export, bsms_import, vault_addresses, message_sign_key, message_stage, message_finish, message_verify,
+        .invoke_handler(tauri::generate_handler![search_all, profiles_list, profile_open, profile_close, profile_create, profile_update, profile_delete, profile_picture_pick, guard_displays, guard_sharing, guard_override, vault_move_start, move_land, persona_generate, persona_defaults, transfer_answer, transfer_links, device_key_read, device_key_file, vault_create_signers, net_offline, drill_every, cost_method_set, vault_cost_method, vault_ext_rewrite, cards_other, prices_series, perf_log, cycle_curve, cycle_now, cycle_marks, location_status, location_preview, location_now, place_search, ctx_set, tx_map, tx_pdf, lock_status, lock_start, lock_open_mac, lock_open_card, lock_now, lock_add_card, lock_remove_card, lock_settings, open_url, vault_activity, tx_detail, node_status, device_locale, contact_save, contact_delete, contact_used, vault_receive_address, vault_key_seen, key_form_seen, vault_pdf, vault_shares_pdf, record_pdf, address_flow, vault_exposure, report_pdf, notify_test, spend_ceremony, spend_qr, spend_pdf, spend_import, seal_status, seal_write, seal_read, seal_unlock, seal_adopt, seal_preview, seal_restore, label_set, note_set, attach_paths, attach_pick, attach_bytes, attach_remove, attach_open, attach_have, attach_thumb, attach_fetch, icon_fetch, labels_sync, labels_export, labels_import, bsms_export, bsms_import, vault_addresses, message_sign_key, message_stage, message_finish, message_verify,
             cards_list, card_generate, attach_view, profiles_refresh, sync_face_refresh, sync_status, sync_enable, sync_rotate, sync_remove_card, sync_now, sync_tick, sync_disable, sync_find, sync_adopt, card_survey, card_tap, nk_firmware, nk_firmware_update, secret_preview, card_init_key_from, card_import, card_init_resume_check, key_setup_restart, card_reset, card_pin_change_pad, platform, ui_note, card_pin_judge, card_init_pins, card_init_check, card_init_harden, card_init_key, card_init_prove, key_setup_skip, store_get, vault_create, descriptor_parse, vault_restore, vault_recovery, vault_rename, vault_order, vault_forget, sp_watch, sp_rescan, sp_forget, sp_cancel, sp_address, vault_address_kind, statement_pick, statement_preview, statement_import, node_check, node_add, node_retire, node_import_pick, node_import, node_ledger_csv, clipboard_write, key_card_open, place_save, place_delete, key_place_set, spend_preview_own, spend_build_own, entity_save, entity_delete, vault_entity_set, icon_set, icon_pick, exchange_pick_preview, exchange_import, exchange_pick_raw, exchange_map_preview, spend_preview, disposal_set, muun_restore, muun_check, liquid_restore, spark_restore, spark_restore_words, spark_discover, spark_discovery_cancel, spark_enroll, spark_unlock, spark_forget, spark_memos, spark_owner_import, spark_reader_generate, spark_session_status, seed_wordlist, seed_check, xpub_restore,
             settings_set, vault_sync, vault_last, fees_get, servers_test, spend_build, spend_sign, spend_status, spend_broadcast, spend_export, spend_discard,
             engraver_find, engraver_jog, engraver_run, engraver_cancel, vault_shares_plates, share_rewrap,

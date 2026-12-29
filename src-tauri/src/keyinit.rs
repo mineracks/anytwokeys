@@ -1,4 +1,4 @@
-//! Setting up a brand-new key — a YubiKey 5 or a Nitrokey 3 — from inside the app, so nobody is sent to the maker's
+//! Setting up a brand-new key — a YubiKey 5, a Nitrokey 3, a Token2 or a CanoKey — from inside the app, so nobody is sent to the maker's
 //! software to change two PINs. Both ship with the same factory PINs and the same empty OpenPGP applet; what differs
 //! (Yubico's management, OTP and OATH applets) is asked of a Yubico key only.
 //!
@@ -35,6 +35,7 @@ pub struct OpenPgp {
     pub name: bool, pub url: bool, pub login: bool,
     pub cert: usize,           // bytes in the cardholder certificate (where this app keeps a seal share)
     pub private: bool,         // anything in the private objects readable without a PIN (0101, 0102)
+    pub touch_cache: u8,       // a CanoKey's own 0102: seconds one touch is remembered for (00 at the factory); 0 elsewhere
     pub kdf: bool,             // PINs are hashed before they are sent: a plain PIN would be a wrong one
     pub unread: Vec<String>,   // what would not answer; an unread fact is never taken for an empty one
 }
@@ -49,7 +50,8 @@ pub struct Otp { pub slot1: bool, pub slot2: bool }
 #[derive(Debug, Clone, Serialize)]
 pub struct Survey {
     pub reader: String, pub serial: u32, pub firmware: String, pub form: u8, pub nfc: bool,
-    pub maker: String, pub device: String,   // from the AID (cards::Maker): yubico/yubikey · nitrokey/nitrokey3
+    pub maker: String, pub device: String,   // from the AID (cards::Maker): yubico/yubikey · nitrokey/nitrokey3 · token2/token2key|token2card · canokey/canokey
+    pub secrets: bool,                       // it can keep the secret that locks a seal share and opens the app (a CanoKey cannot)
     pub pubkey: Option<String>,
     /// fresh — untouched, can be set up · ours — already holds a signing key this app can use ·
     /// blocked — a PIN has run out of tries · used — something else lives on its OpenPGP applet
@@ -74,6 +76,7 @@ pub fn judge(p: &OpenPgp, ours: bool) -> (&'static str, Vec<String>) {
     if p.sig_count != 0 { why.push(format!("it has signed {} time{}", p.sig_count, if p.sig_count == 1 { "" } else { "s" })); }
     if p.name || p.url || p.login { why.push("a name, a login or a key address has been written to it".into()); }
     if p.cert != 0 || p.private { why.push("it holds a certificate or private data".into()); }
+    if p.touch_cache != 0 { why.push(format!("it has been told to remember a touch for {} s", p.touch_cache)); }
     if p.kdf { why.push("its PINs are hashed (KDF), which this app does not speak".into()); }
     for u in &p.unread { why.push(format!("its {u} could not be read")); }
     if why.is_empty() { ("fresh", why) } else { ("used", why) }
@@ -117,7 +120,11 @@ pub(crate) fn pgp_facts(card: &dyn Wire) -> Result<(OpenPgp, Option<[u8; 33]>), 
     p.url = apdu(card, 0x00, 0xCA, 0x5F, 0x50, &[]).map(|raw| !inside(&raw, 0x5F50).is_empty()).unwrap_or(false);
     p.login = apdu(card, 0x00, 0xCA, 0x00, 0x5E, &[]).map(|raw| !inside(&raw, 0x5E).is_empty()).unwrap_or(false);
     match apdu(card, 0x00, 0xCA, 0x7F, 0x21, &[]) { Ok(c) => p.cert = c.len(), Err(CardError::Sw { sw: 0x6A88, .. }) => {}, Err(_) => p.unread.push("certificate".into()) }
-    p.private = [0x01u8, 0x02].iter().any(|n| apdu(card, 0x00, 0xCA, 0x01, *n, &[]).map(|v| !v.is_empty()).unwrap_or(false));
+    // A CanoKey has no private objects, and keeps its own "touch cache time" at 0102: one byte that is always there
+    // (00 at the factory), so on that maker's key it is a setting to read, not private data somebody left.
+    let maker = maker_of(&ad);
+    p.touch_cache = cards::touch_cache(card, maker).unwrap_or(0);
+    p.private = [0x01u8, 0x02].iter().filter(|n| !(maker == Maker::CanoKey && **n == 0x02)).any(|n| apdu(card, 0x00, 0xCA, 0x01, *n, &[]).map(|v| !v.is_empty()).unwrap_or(false));
     // KDF (F9): 81 01 03 means iterated-salted hashing is on. A card too old to have the object has none.
     p.kdf = apdu(card, 0x00, 0xCA, 0x00, 0xF9, &[]).ok().and_then(|raw| find(inside(&raw, 0xF9), 0x81).map(|v| v.first().copied().unwrap_or(0) != 0)).unwrap_or(false);
     let is_k1 = find(disc, 0xC1).map(|a| a.len() >= 6 && a[0] == 0x13 && &a[1..6] == OID_SECP256K1).unwrap_or(false);
@@ -169,15 +176,17 @@ fn survey_card(card: &dyn Wire, reader: String) -> Result<Survey, CardError> {
     let ad = app_data(card)?;
     let (serial, maker) = (serial_of(&ad), maker_of(&ad));
     let m = if maker == Maker::Yubico { mgmt(card) } else { None };
+    // a CanoKey's own admin applet says its model, firmware and NFC with no PIN (canokey.rs)
+    let cano = if maker == Maker::CanoKey { crate::canokey::admin(card) } else { None };
     let (piv, oath, otp) = neighbours(card, maker);
     select(card)?;   // leave it where every other part of the app expects it
     let (state, why) = judge(&pgp, ours.is_some());
-    let form = m.as_ref().map(|m| m.form).unwrap_or(maker.form_for(&reader));
+    let form = m.as_ref().map(|m| m.form).or(cano.as_ref().map(|a| crate::canokey::form_of(&a.variant))).unwrap_or(maker.form_for(&reader));
     Ok(Survey {
         reader, serial, pubkey: ours.map(hex::encode), state: state.into(), why, pgp, piv, oath, otp,
-        maker: maker.name().into(), device: maker.device(form).into(),
-        firmware: m.as_ref().map(|m| m.firmware.clone()).or_else(|| (maker == Maker::Nitrokey).then(|| crate::nkfw::firmware_cached(serial)).flatten()).unwrap_or_default(),
-        form, nfc: m.as_ref().map(|m| m.nfc).unwrap_or(maker.nfc()),
+        maker: maker.name().into(), device: maker.device(form).into(), secrets: maker.keeps_secret(),
+        firmware: m.as_ref().map(|m| m.firmware.clone()).or_else(|| cano.as_ref().map(|a| a.firmware.clone())).or_else(|| (maker == Maker::Nitrokey).then(|| crate::nkfw::firmware_cached(serial)).flatten()).unwrap_or_default(),
+        form, nfc: m.as_ref().map(|m| m.nfc).or(cano.as_ref().map(|a| a.nfc)).unwrap_or(maker.nfc()),
         otp_usb: m.as_ref().and_then(|m| m.usb_enabled).map(|e| e & CAP_OTP != 0),
         fido: m.as_ref().and_then(|m| m.usb_enabled).map(|e| e & 0x202 != 0),
         config_locked: m.as_ref().map(|m| m.locked).unwrap_or(false), pin_complexity: m.as_ref().map(|m| m.pin_complexity).unwrap_or(false),

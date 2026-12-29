@@ -31,6 +31,9 @@ const DEVICES = (() => {
     // a Token2 OpenPGP smart card: an ID-1 card with its chip, no button at all; it sits in a reader or is held to a phone
     { id: 'token2card', name: 'Token2 smart card', maker: 'Token2', group: 'card', offers: ['nfc'],
       art: b(6, 10, 60, 38, 4) + g(14, 20, 12, 9, 1.5) + `<path class="c-line" d="M14 23h12M14 26h12M20 20v9"/>` + f(32, 38, 20, 2.2, 1) + waves(52, 24) },
+    // a CanoKey: a short rounded stick on a USB-C plug, a touch pad with its light on the face, read by NFC too
+    { id: 'canokey', name: 'CanoKey', maker: 'CanoKeys', group: 'card', offers: ['usb', 'nfc'],
+      art: b(4, 24.5, 9, 7, 3.5) + b(13, 17, 44, 22, 7) + ring(41, 28, 5.5) + dot(41, 28, 1.7) + f(18.5, 26.8, 6, 2.4, 1.2) + waves(61, 12) },
     // ---- air-gapped: codes on a screen, or a file on a card ----
     { id: 'seedsigner', name: 'SeedSigner', maker: 'SeedSigner', group: 'airgap', offers: ['qr'],
       how: 'Seeds › (the seed) › Export Xpub › Multisig › Native Segwit › Sparrow. Point this camera at the code it shows.',

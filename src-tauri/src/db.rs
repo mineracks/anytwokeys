@@ -35,6 +35,8 @@ pub fn open_at(p: &Path, key: &[u8; 32]) -> Result<Connection, String> {
         c.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;
             CREATE TABLE IF NOT EXISTS tx (net TEXT NOT NULL, txid TEXT NOT NULL, raw BLOB NOT NULL, PRIMARY KEY (net, txid)) WITHOUT ROWID;
             CREATE TABLE IF NOT EXISTS transfer_cache (id INTEGER PRIMARY KEY, body TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS tx_seen (net TEXT NOT NULL, txid TEXT NOT NULL, raw BLOB NOT NULL, PRIMARY KEY (net, txid)) WITHOUT ROWID;
+            CREATE TABLE IF NOT EXISTS note (k TEXT PRIMARY KEY, v TEXT NOT NULL) WITHOUT ROWID;
             CREATE TABLE IF NOT EXISTS spk (net TEXT NOT NULL, spk BLOB NOT NULL, status TEXT NOT NULL, history TEXT NOT NULL, coins TEXT, PRIMARY KEY (net, spk)) WITHOUT ROWID;")?;
         let v: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0))?;
         if v == 0 { c.execute_batch(&format!("PRAGMA user_version = {SCHEMA};"))?; }
@@ -113,6 +115,30 @@ pub fn keep_txs(net: &str, txs: &[&Transaction]) {
         tx.commit()
     });
 }
+
+/// Is there a cache to answer from? (Locked, or it would not open: then nothing kept can stand in for the server.)
+pub fn usable() -> bool { with(|_| Ok(())).is_some() }
+
+/// Transactions that were NOT in a block when last fetched, as they were then. Read only when the server does not
+/// answer (chain.rs): while it does, an unconfirmed transaction is always asked for afresh.
+pub fn txs_seen(net: &str, ids: &[Txid]) -> Vec<Option<Transaction>> {
+    with(|c| ids.iter().map(|id| {
+        let raw: Option<Vec<u8>> = c.query_row("SELECT raw FROM tx_seen WHERE net = ?1 AND txid = ?2", params![net, id.to_string()], |r| r.get(0)).optional()?;
+        Ok(raw.and_then(|b| consensus::deserialize::<Transaction>(&b).ok()).filter(|t| t.compute_txid() == *id))
+    }).collect::<rusqlite::Result<Vec<_>>>()).unwrap_or_else(|| vec![None; ids.len()])
+}
+pub fn keep_txs_seen(net: &str, txs: &[&Transaction]) {
+    let _ = with(|c| {
+        let tx = c.unchecked_transaction()?;
+        { let mut st = tx.prepare_cached("INSERT OR REPLACE INTO tx_seen (net, txid, raw) VALUES (?1, ?2, ?3)")?;
+          for t in txs { st.execute(params![net, t.compute_txid().to_string(), consensus::serialize(*t)])?; } }
+        tx.commit()
+    });
+}
+
+/// A small fact worth keeping between runs (the last tip a server gave).
+pub fn note_get(k: &str) -> Option<String> { with(|c| c.query_row("SELECT v FROM note WHERE k = ?1", [k], |r| r.get(0)).optional()).flatten() }
+pub fn note_put(k: &str, v: &str) { let _ = with(|c| c.execute("INSERT OR REPLACE INTO note (k, v) VALUES (?1, ?2)", params![k, v])); }
 
 #[cfg(test)]
 mod tests {

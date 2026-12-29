@@ -1,4 +1,4 @@
-// Any Two Keys — setting up a brand-new key (a YubiKey 5, a Nitrokey 3, a Token2 key or a Token2 smart card) without leaving the app.
+// Any Two Keys — setting up a brand-new key (a YubiKey 5, a Nitrokey 3, a Token2 key or smart card, a CanoKey) without leaving the app.
 //
 // A key that has never been used is noticed wherever the person happens to be, and setup is OFFERED in a quiet strip:
 // it never takes the focus, never appears over a PIN being typed, and waits until the window is the one in front.
@@ -23,9 +23,12 @@ const kiAfterHarden = () => kiAsk() ? 'which' : 'key';
 const kiForm = (s) => { const f = s.form || 3; return (f & 0x0F) === FORM_TOKEN2 && ki.kind ? (ki.kind === 'card' ? FORM_TOKEN2_CARD : FORM_TOKEN2_KEY) : f; };
 const kiIsCard = (s) => isCard(kiForm(s));
 const kiPress = (s) => isNitro(s.form) || isToken2(s.form);   // a Nitrokey 3 and a Token2 key are pressed, a YubiKey is touched
+const kiCano = (s) => s.maker === 'canokey' || s.device === 'canokey' || isCano(s.form);
+// the CanoKey firmware this app's signing was measured on (canokey.rs PROVEN)
+const CANOKEY_PROVEN = '3.1.2';
 const kiToken2 = (s) => s.maker === 'token2' || s.device === 'token2key' || s.device === 'token2card' || isToken2(s.form);
 const kiSleep = (ms) => new Promise(r => setTimeout(r, ms));
-const kiSerial = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+const kiSerial = (n, s) => s && kiCano(s) ? serialText(n, FORM_CANOKEY) : String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
 const kiBegun = (serial) => !!(store && (store.key_begun || []).includes(serial));
 const kiTake = (st) => { store = st; if (vault) vault = st.vaults.find(v => v.name === vault.name) || vault; };
 
@@ -35,7 +38,7 @@ async function keyOfferTick() {
   const present = new Set(cards.map(c => c.serial));
   for (const s of [...kiSeen.keys()]) if (!present.has(s) && !(ki.open && ki.serial === s)) { kiSeen.delete(s); kiLater.delete(s); }
   // a key reached by NFC is asked for at each step, never "plugged in"
-  if (ki.open) { const here = ki.nfc || present.has(ki.serial), el = $('#ki-here'); el.textContent = here ? '' : kiIsCard(ki.survey) ? `Put card ${kiSerial(ki.serial)} back in the reader to go on` : `Plug key ${kiSerial(ki.serial)} back in to go on`; el.classList.toggle('warn', !here); return; }
+  if (ki.open) { const here = ki.nfc || present.has(ki.serial), el = $('#ki-here'); el.textContent = here ? '' : kiIsCard(ki.survey) ? `Put card ${kiSerial(ki.serial, ki.survey)} back in the reader to go on` : `Plug key ${kiSerial(ki.serial, ki.survey)} back in to go on`; el.classList.toggle('warn', !here); return; }
   // only a key with no signing key this app can use is worth a second look, and each is looked at once per plugging-in
   if (cards.some(c => !c.pubkey && !kiSeen.has(c.serial))) {
     let all = [], failed = false; try { all = await invoke('card_survey'); } catch { failed = true; }
@@ -62,7 +65,7 @@ function paintOffer() {
   const one = (x, many) => { const begun = kiBegun(x.serial), name = esc(modelName(x.form, x.nfc)), where = x.reader === 'NFC' ? 'was held to the phone' : isCard(x.form) ? 'is in the reader' : 'is plugged in';
     return `<div class="ko-one" data-serial="${x.serial}"><span class="ko-art">${keyArt(x.form || 3, x.nfc, many ? 44 : 58)}</span>
     <div class="ko-body"><b>${begun ? (many ? `${name}: its setup is not finished` : 'This key’s setup is not finished') : many ? `${name} ${where}` : `A new ${name} ${where}`}</b>
-      <span class="muted">serial ${kiSerial(x.serial)}${x.firmware ? ' · firmware ' + esc(x.firmware) : ''} · ${begun ? 'its PINs are set, its signing key is not made yet' : 'never set up, still on its factory PINs'}</span>
+      <span class="muted">serial ${kiSerial(x.serial, x)}${x.firmware ? ' · firmware ' + esc(x.firmware) : ''} · ${begun ? 'its PINs are set, its signing key is not made yet' : 'never set up, still on its factory PINs'}</span>
       <div class="row"><button type="button" class="btn small primary ko-go">${begun ? 'Finish setting it up' : 'Set it up'}</button><button type="button" class="btn small ko-later">Not now</button><button type="button" class="linkish ko-never">Don’t ask for this ${isCard(x.form) ? 'card' : 'key'} again</button></div></div></div>`; };
   const many = list.length > 1;
   el.classList.toggle('ko-many', many);
@@ -106,7 +109,7 @@ function kiClose() {
 }
 $('#ki-close').onclick = () => {
   const mid = kiSteps().indexOf(ki.step) > kiSteps().indexOf('set') && ki.step !== 'done' && !ki.stop;
-  if (mid) toast(`Both PINs are set on key ${kiSerial(ki.serial)}. ${kiIsCard(ki.survey) ? 'Put it in the reader again' : 'Plug it in again'} to finish: it will ask for them.`, 9000);
+  if (mid) toast(`Both PINs are set on key ${kiSerial(ki.serial, ki.survey)}. ${kiIsCard(ki.survey) ? 'Put it in the reader again' : 'Plug it in again'} to finish: it will ask for them.`, 9000);
   kiClose();
 };
 const kiGo = (step) => { ki.step = step; ki.err = ''; ki.busy = false; kiPaint(); };
@@ -123,6 +126,8 @@ const kiKeyUpright = (form) => isCard(form)
   ? `<rect class="g-ink" x="166" y="46" width="72" height="46" rx="5"/><rect class="g-strip" x="174" y="58" width="14" height="10" rx="2"/><path class="g-ring" d="M174 61.5h14M174 65h14M181 58v10"/><path class="g-ring" d="M218 62a6 6 0 0 1 0 12M223 58a11 11 0 0 1 0 20"/>`
   : isToken2(form)
   ? `<rect class="g-ink" x="186" y="40" width="32" height="58" rx="7"/><circle class="g-ring" cx="202" cy="60" r="7"/><circle class="g-led" cx="202" cy="60" r="2"/><circle cx="202" cy="86" r="3.5" class="g-hole"/>`
+  : isCano(form)
+  ? `<rect class="g-ink" x="184" y="42" width="36" height="52" rx="11"/><circle class="g-ring" cx="202" cy="64" r="8"/><circle class="g-led" cx="202" cy="64" r="2"/>`
   : isNitro(form)
   ? `<path class="g-ink" d="M184 40h36q4 0 4 4v36q0 14 -12 14h-20q-12 0 -12 -14V44q0 -4 4 -4z"/><circle class="g-ring" cx="202" cy="64" r="7"/><path class="g-ring" d="M212 56l2.4 -2M214 64h3.5M212 72l2.4 2"/><rect class="g-hole" x="198" y="84" width="8" height="4" rx="1.5"/><circle class="g-led" cx="190" cy="46" r="2"/>`
   : `<rect class="g-ink" x="182" y="40" width="40" height="56" rx="8"/><circle class="g-gold" cx="202" cy="62" r="9"/><circle cx="202" cy="84" r="4" class="g-hole"/>`;
@@ -160,9 +165,9 @@ const kiErr = () => ki.err ? `<div class="warnbox ki-err" role="alert">${esc(ki.
 function kiNeighbours(s) {
   const rows = [['Signing (OpenPGP)', 'empty, on the factory PINs', 'set up here']];
   const p = s.piv; rows.push(['Smart-card login (PIV)', !p ? 'switched off, or would not say' : (p.keys || p.certs) ? `${p.keys == null ? '' : p.keys + ' key' + (p.keys === 1 ? '' : 's') + ', '}${p.certs} certificate${p.certs === 1 ? '' : 's'}` : 'nothing stored', 'left alone']);
-  const nitro = s.device === 'nitrokey3', token2 = kiToken2(s);
-  const o = s.oath; rows.push(['Authenticator codes', nitro ? 'kept by Nitrokey’s own app; not looked into' : token2 ? 'not looked into on a Token2' : !o ? 'switched off, or would not say' : o.password ? 'behind a password; not looked into' : o.accounts == null ? 'would not say' : o.accounts ? `${o.accounts} account${o.accounts === 1 ? '' : 's'}` : 'none', 'left alone']);
-  const t = s.otp; rows.push(['One-time-code slots', nitro ? 'none on a Nitrokey' : token2 ? 'none on a Token2' : !t ? 'switched off' : [t.slot1 ? 'slot 1 in use' + (t.slot2 ? '' : ' (every key leaves the factory that way)') : '', t.slot2 ? 'slot 2 in use' : ''].filter(Boolean).join(', ') || 'both empty', 'left alone']);
+  const nitro = s.device === 'nitrokey3', token2 = kiToken2(s), cano = kiCano(s);
+  const o = s.oath; rows.push(['Authenticator codes', nitro ? 'kept by Nitrokey’s own app; not looked into' : token2 ? 'not looked into on a Token2' : cano ? 'kept in the CanoKey Console; not looked into' : !o ? 'switched off, or would not say' : o.password ? 'behind a password; not looked into' : o.accounts == null ? 'would not say' : o.accounts ? `${o.accounts} account${o.accounts === 1 ? '' : 's'}` : 'none', 'left alone']);
+  const t = s.otp; rows.push(['One-time-code slots', nitro ? 'none on a Nitrokey' : token2 ? 'none on a Token2' : cano ? 'its keyboard slots are set in the CanoKey Console; not looked into' : !t ? 'switched off' : [t.slot1 ? 'slot 1 in use' + (t.slot2 ? '' : ' (every key leaves the factory that way)') : '', t.slot2 ? 'slot 2 in use' : ''].filter(Boolean).join(', ') || 'both empty', 'left alone']);
   rows.push(['Passkeys and website logins', 'cannot be listed by anyone without the key’s own passkey PIN; not read', 'left alone']);
   return `<div class="ki-rows">${rows.map(r => `<div class="ki-row"><b>${r[0]}</b><span class="muted">${esc(r[1])}</span><span class="tag${r[2] === 'set up here' ? ' out' : ''}">${r[2]}</span></div>`).join('')}</div>`;
 }
@@ -181,11 +186,15 @@ function kiPaint() {
   }
 
   if (ki.step === 'meet') {
-    const adv = keyAdvisories({ firmware: s.firmware }), newer = s.firmware && !verLt(s.firmware, '5.7.0'), nitro = s.device === 'nitrokey3', token2 = kiToken2(s), card = kiIsCard(s);
+    // the advisory list is Yubico's, read by version number alone: a CanoKey's own numbering is never held against it
+    const nitro = s.device === 'nitrokey3', token2 = kiToken2(s), cano = kiCano(s), card = kiIsCard(s);
+    const adv = cano ? [] : keyAdvisories({ firmware: s.firmware }), newer = !cano && s.firmware && !verLt(s.firmware, '5.7.0');
     body.innerHTML = title(`A new ${esc(modelName(s.form, s.nfc))}`)
-      + `<div class="muted">Serial ${kiSerial(s.serial)}${s.firmware ? ' · firmware ' + esc(s.firmware) : ''}. It has never been set up: no key on it, and both PINs still the ones every key ships with.</div>`
+      + `<div class="muted">Serial ${kiSerial(s.serial, s)}${s.firmware ? ' · firmware ' + esc(s.firmware) : ''}. It has never been set up: no key on it, and both PINs still the ones every key ships with.</div>`
       + (adv.length ? adv.map(a => `<div class="warnbox"><b>${esc(a.id)}: ${esc(a.title)}.</b> ${esc(a.says)} ${esc(a.here)}</div>`).join('')
         : nitro ? `<div class="muted" id="ki-nkfw">${s.firmware ? `Firmware ${esc(s.firmware)}. Checking it against the newest release known to this app…` : 'Reading its firmware version…'}</div>`
+        : cano ? `<div class="muted">${s.firmware ? `Firmware ${esc(s.firmware)}. ${verLt(s.firmware, CANOKEY_PROVEN) ? `Signing with this app was measured on ${CANOKEY_PROVEN}; this key is older, and the last step of setup has it sign and checks the answer, so nothing is taken on trust.` : s.firmware === CANOKEY_PROVEN ? 'That is the firmware signing with this app was measured on.' : `Signing with this app was measured on ${CANOKEY_PROVEN}; this key is newer, and the last step of setup has it sign and checks the answer.`} No security advisory for it is known to this app as of ${ADVISORIES_AS_OF}.` : 'It would not say its firmware, so there is nothing to check against known advisories.'}</div>`
+          + `<div class="muted">Two things are different on a CanoKey. It has nowhere to keep a secret behind its PIN, so it signs for a vault like any other key but cannot carry a share of a vault’s seal or open this app.${s.nfc ? ' And held to a phone it signs on its PIN alone: its maker has it ask for a touch over USB only.' : ''}</div>`
         : token2 ? `<div class="muted">A Token2 does not say its firmware, so there is nothing to check against known advisories.</div>${s.nfc ? `<div class="muted">Held to the phone, a Token2 key and a Token2 card answer exactly alike, so the app cannot tell which this is. Look at what you held up: the next step asks. The serial is not printed on either, so this number is how the app will know it again.</div>` : ''}`
         : `<div class="muted">${s.firmware ? `No security advisory is known for firmware ${esc(s.firmware)} as of ${ADVISORIES_AS_OF}. Firmware cannot be changed on a YubiKey, so this is checked here, on this computer, each time the list is updated.` : 'The key would not say its firmware, so it could not be checked against known advisories.'}</div>`)
       + (newer ? `<div class="muted">Signing with this app was proven on firmware 5.4. This key is newer; the last step of setup has it sign and checks the answer, so nothing is taken on trust.</div>` : nitro ? `<div class="muted">Signing with a Nitrokey 3 was proven on firmware 1.9.0 and 1.9.1. The last step of setup has this key sign and checks the answer, so nothing is taken on trust.</div>` : token2 ? `<div class="muted">Signing with a Token2 is checked the way it is with every key: the last step of setup has it sign and checks the answer, so nothing is taken on trust.</div>` : '')
@@ -228,13 +237,13 @@ function kiPaint() {
     body.innerHTML = title('Write them down before you set them')
       + `<div class="muted">Decide both PINs now and put them on paper first, so there is never a moment when the key has a PIN that exists only in your head. An offline notebook made for this (a Stonebook, for one) or a card in a safe.</div>`
       + `<div class="field ki-narrow"><label class="cap" for="ki-name">Name this key</label><input id="ki-name" value="${esc(ki.name)}" maxlength="40" autocomplete="off"></div>`
-      + `<div class="ki-record" aria-label="What to write"><div><span>Key</span><b id="ki-rec-name">${esc(ki.name)}</b></div><div><span>Serial</span><b class="mono">${kiSerial(s.serial)}</b><small>also printed on the key</small></div><div><span>Key PIN</span><i></i></div><div><span>Admin PIN</span><i></i></div><div><span>Set up</span><b>${today}</b></div></div>`
+      + `<div class="ki-record" aria-label="What to write"><div><span>Key</span><b id="ki-rec-name">${esc(ki.name)}</b></div><div><span>Serial</span><b class="mono">${kiSerial(s.serial, s)}</b><small>also printed on the key</small></div><div><span>Key PIN</span><i></i></div><div><span>Admin PIN</span><i></i></div><div><span>Set up</span><b>${today}</b></div></div>`
       + `<div class="muted">Keep the page somewhere other than the key. A PIN without its key opens nothing; the two together are a signature. Not a photo, not a notes app, not a message to yourself: those are copied to places you do not control. This app never stores, prints or copies either PIN.</div>`
       + `<button type="button" class="vchip" id="ki-written" aria-pressed="${ki.written}">Both PINs are written down, away from the key</button>`
       + foot(back('pins'), `<button type="button" class="btn primary" id="ki-next"${ki.written ? '' : ' disabled'}>Next: set them on the key</button>`);
     $('#ki-name').oninput = () => { ki.name = $('#ki-name').value; $('#ki-rec-name').textContent = ki.name; };
     $('#ki-written').onclick = () => { ki.written = !ki.written; $('#ki-written').setAttribute('aria-pressed', ki.written); $('#ki-next').disabled = !ki.written; };
-    $('#ki-next').onclick = () => { ki.name = ki.name.trim() || `key ${kiSerial(s.serial)}`; kiGo('set'); };
+    $('#ki-next').onclick = () => { ki.name = ki.name.trim() || `key ${kiSerial(s.serial, s)}`; kiGo('set'); };
   }
 
   if (ki.step === 'set') {
@@ -307,7 +316,7 @@ function kiPaint() {
   }
 
   if (ki.step === 'harden') {
-    const otpSay = s.device === 'nitrokey3' ? 'A Nitrokey has no one-time-code keyboard, so there is nothing to switch off.' : kiToken2(s) ? 'A Token2 has no one-time-code keyboard, so there is nothing to switch off.' : s.config_locked ? 'This key’s settings are locked with a code, so this is left as it is.' : s.otp_usb === false ? 'Already off on this key.' : s.otp_usb == null ? 'The key would not say, so this is left as it is.'
+    const otpSay = s.device === 'nitrokey3' ? 'A Nitrokey has no one-time-code keyboard, so there is nothing to switch off.' : kiToken2(s) ? 'A Token2 has no one-time-code keyboard, so there is nothing to switch off.' : kiCano(s) ? 'A CanoKey types nothing on a touch unless a keyboard slot has been set up in the CanoKey Console; this app leaves those alone.' : s.config_locked ? 'This key’s settings are locked with a code, so this is left as it is.' : s.otp_usb === false ? 'Already off on this key.' : s.otp_usb == null ? 'The key would not say, so this is left as it is.'
       : 'A brushed YubiKey types a 44-letter code and presses Enter, into whatever has the cursor: a chat, a document, a PIN field. Turning that off erases nothing and can be turned back on.';
     body.innerHTML = title('Two switches worth setting')
       + `<div class="ki-two"><div><button type="button" class="vchip" id="ki-sig" aria-pressed="${ki.sig || s.pgp.sig_pin_each}"${s.pgp.sig_pin_each ? ' disabled' : ''}>Ask the key PIN for every signature</button><div class="muted">${s.pgp.sig_pin_each ? 'Already on.' : 'Out of the box a key PIN entered once covers every signature until the key is unplugged, for any program on the computer. This makes each signature ask.'}</div></div>
@@ -363,7 +372,7 @@ function kiPaint() {
     else if (ki.phase === 'making') body.innerHTML = title('Making the key…') + `<div class="muted">${card ? 'Inside the card. Leave it in the reader.' : 'Inside the key. Leave it plugged in.'}</div>`;
     else if (ki.phase === 'touch') body.innerHTML = card
       ? title('The card is signing') + `<div>Its PIN alone signs: there is no button to press.</div><div class="muted">This is its first signature. The answer is checked against the key it just made, which proves the PIN and the key together.</div>`
-      : title(kiPress(s) ? 'Press the key' : 'Touch the key') + `<div>Its light is blinking. ${isToken2(s.form) ? 'Press the button on the key now.' : isNitro(s.form) ? 'Press the top of the key now.' : 'Touch the gold contact now.'}</div><div class="muted">This is its first signature. The answer is checked against the key it just made, which proves the PIN, the ${kiPress(s) ? 'press' : 'touch'} and the key together.</div>`;
+      : title(kiPress(s) ? 'Press the key' : 'Touch the key') + `<div>Its light is blinking. ${isToken2(s.form) ? 'Press the button on the key now.' : isNitro(s.form) ? 'Press the top of the key now.' : isCano(s.form) ? 'Touch the pad on its face now.' : 'Touch the gold contact now.'}</div><div class="muted">This is its first signature. The answer is checked against the key it just made, which proves the PIN, the ${kiPress(s) ? 'press' : 'touch'} and the key together.</div>`;
     else body.innerHTML = title(card ? 'The first signature did not go through' : 'The key was not touched in time') + `<div class="muted">The signing key is made. Only its first signature is left.</div>` + kiErr() + foot(`<button type="button" class="btn primary" id="ki-prove">${card ? 'Try again' : 'Try the touch again'}</button>`);
     const prove = async () => {
       ki.phase = 'touch'; ki.err = ''; kiPaint();   // the picture and the words are on screen BEFORE the key starts waiting

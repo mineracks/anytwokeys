@@ -314,9 +314,11 @@ function renderLock() {
   $('#lock-screen').classList.toggle('on', lockInfo.with_screen !== false); $('#lock-screen').setAttribute('aria-checked', lockInfo.with_screen !== false ? 'true' : 'false');
   $('#lock-touch').classList.toggle('on', lockInfo.touch); $('#lock-touch').setAttribute('aria-checked', lockInfo.touch ? 'true' : 'false'); $('#lock-idle').value = String(lockInfo.idle_minutes);
   const plugged = (cards || []).filter(c => c.pubkey && !lockInfo.cards.some(k => k.pubkey === c.pubkey));
+  const cannot = plugged.filter(c => c.secrets === false);
   const nameOf = (c) => { for (const v of store.vaults) { const k = v.keys.find(k => k.pubkey === c.pubkey); if (k) return k.name; } return 'key ' + (c.serial || ''); };
   $('#lock-slots').innerHTML = lockInfo.cards.map(k => `<div class="slot"><span><b>${esc(k.name)}</b><small>added ${new Date(k.added * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}</small></span><button class="btn small" type="button" data-slot-x="${esc(k.pubkey)}">Remove</button></div>`).join('')
-    + plugged.map((c, i) => `<form class="slot add" data-reader="${esc(c.reader)}"><span><b>${esc(nameOf(c))}</b><small>${inWords(c.form)}</small></span><span class="row" style="gap:8px"><input type="password" autocomplete="off" placeholder="Key PIN" id="lock-add-pin-${i}" aria-label="PIN of ${esc(nameOf(c))}"><button class="btn small" type="submit">Let it open the app</button>${pinpadBtn(c)}</span></form>`).join('')
+    + cannot.map(c => `<div class="slot"><span><b>${esc(nameOf(c))}</b><small>${esc(modelName(c.form, c.nfc))} · ${NO_SECRET}, so it cannot open the app</small></span></div>`).join('')
+    + plugged.filter(c => c.secrets !== false).map((c, i) => `<form class="slot add" data-reader="${esc(c.reader)}"><span><b>${esc(nameOf(c))}</b><small>${inWords(c.form)}</small></span><span class="row" style="gap:8px"><input type="password" autocomplete="off" placeholder="Key PIN" id="lock-add-pin-${i}" aria-label="PIN of ${esc(nameOf(c))}"><button class="btn small" type="submit">Let it open the app</button>${pinpadBtn(c)}</span></form>`).join('')
     + (!lockInfo.cards.length && !plugged.length ? '<div class="muted" style="font-size:13px">Plug in a key, or put a card in its reader, to add it.</div>' : '');
   $$('#lock-slots [data-slot-x]').forEach(b => askTwice(b, 'This key will no longer open the app on this computer. It still signs and still restores its vaults.', 'Remove it', async () => { try { lockInfo = await invoke('lock_remove_card', { pubkey: b.dataset.slotX }); renderLock(); } catch (e) { fail(e); } }));
   $$('#lock-slots form').forEach(f => { const inp = f.querySelector('input');
@@ -540,7 +542,7 @@ async function pollCards() {
   if (typeof keyOfferTick === 'function') { try { await keyOfferTick(); } catch {} }
   setTimeout(pollCards, 2000);
 }
-function cardLabel(c) { return `${modelName(c.form, c.nfc)} · serial ${c.serial} · ${c.version}`; }
+function cardLabel(c) { return `${modelName(c.form, c.nfc)} · serial ${serialText(c.serial, c.form)} · ${c.version}`; }
 
 // ---------- home ----------
 // the balance leads with sats or with money, whichever the person last clicked it to; the other sits underneath
@@ -1246,8 +1248,8 @@ async function sync() {
     if (vault.spark?.authenticated && !(await ensureSparkSession(vault))) { $('#scanbar').hidden = true; $('#balance-sub').textContent = 'reader locked — refresh to open'; return; }
     const s = await invoke('vault_sync', { name: me });
     if (!vault || vault.name !== me) return;
-    vault._snap = s; vault._snapFor = liveKey(vault); vault._syncedAt = Date.now(); vault._stale = false;
-    paintSnap(s);
+    vault._snap = s; vault._snapFor = liveKey(vault); vault._syncedAt = Date.now(); vault._stale = !!s.stale;
+    paintSnap(s); if (s.stale) checkNode();
     fillActivity(vault.name, s);   // dates, amounts and values arrive after the balance; the balance never waits for them
   } catch (e) { { const b = $('#scanbar'); if (b) b.hidden = true; } if (!vault || vault.name !== me) return; checkNode(); $('#balance-sub').textContent = String(e).startsWith('SPARK_UNLOCK:') ? 'reader needs unlocking — refresh to retry' : 'could not reach the server'; $('#conn').textContent = String(e).replace(/^SPARK_UNLOCK: /, ''); }
 }
@@ -1263,7 +1265,7 @@ function paintVaultCard() {
 function paintSnap(s) {
   { const b = $('#scanbar'); if (b) b.hidden = true; }
   {
-    provDrop(); vault._coins = s.coins; vault._receive = s.receive; vault._receiveIndex = s.receive_index; vault._rotating = s.rotating; vault._height = s.height; vault._history = s.history; vault._nextChange = s.next_change; vault._gap = s.gap;
+    provDrop(); vault._coins = s.coins; vault._receive = s.receive; vault._receiveIndex = s.receive_index; vault._rotating = s.rotating; vault._height = s.height; vault._history = s.history; loadExposure(); vault._nextChange = s.next_change; vault._gap = s.gap;
     if ($('#s-send').classList.contains('on')) renderCoins();
     if ($('#s-receive').classList.contains('on')) renderAddresses();
     vault._balance = s.balance; vault._now = null; paintBalance();
@@ -1278,6 +1280,13 @@ function paintSnap(s) {
     const unconf = s.coins.filter(c => c.height === 0).reduce((a, c) => a + c.value, 0);
     $('#balance-sub').textContent = `${s.coins.length} coin${s.coins.length === 1 ? '' : 's'}` + (unconf ? ` · ${sats(unconf)} unconfirmed` : ' · all confirmed');
     $('#conn').textContent = `Connected to ${s.servers.electrum.replace(/^\w+:\/\//, '')} · block ${sats(s.height)}`;
+    // The server did not answer and the vault was read from what this computer keeps (chain.rs): everything already
+    // on the chain is here; what is missing is only what has happened since.
+    if (s.stale && !vault.node && !vault.exchange && !vault.statement && !vault.liquid && !vault.spark) {
+      $('#balance-sub').textContent += ' \u00b7 as last read';
+      $('#conn').textContent = `${s.servers.electrum.replace(/^\w+:\/\//, '')} did not answer \u00b7 showing this vault as this computer last read it${s.height ? ', up to block ' + sats(s.height) : ''} \u00b7 anything newer is not shown, and nothing can be broadcast until it answers`;
+      $('#conn').title = s.stale;
+    } else $('#conn').title = '';
     if (vault.node) {
       const n = vault.node, held = `on-chain ${sats(n.onchain)} + in channels ${sats(n.channels)}${n.pending ? ` \u00b7 ${sats(n.pending)} pending` : ''}`;
       if (s.stale) {
@@ -1467,6 +1476,81 @@ function paintFactRow(txid, r, facts) {
 $('#act-find').addEventListener('input', () => { actShown = ACT_PAGE; renderActScreen(); });
 $('#act-more').onclick = () => { actShown += ACT_PAGE; renderActScreen(); };
 
+// ---------- public keys and quantum computers (quantum.rs has the definition) ----------
+// Shor's algorithm finds a private key from its PUBLIC key; it does nothing to a hash. So a coin is marked by one
+// fact: are the keys its script needs already published? `output` = in the output itself (taproot), `revealed` =
+// published by a spend from the same address, `hashed` = on no chain yet.
+const pqOpen = (r) => !!r && (r.state === 'output' || r.state === 'revealed');
+const PQ_SCRIPT = { p2tr: 'taproot (P2TR)', p2wsh: 'P2WSH', p2wpkh: 'P2WPKH', p2sh: 'P2SH', p2pkh: 'P2PKH', p2pk: 'pay-to-public-key', bare: 'a bare script', unknown: 'a kind this app does not know' };
+function pqRow(index) { return vault && vault._pq && vault._pq.by ? vault._pq.by.get(index) || null : null; }
+function pqWhen(r) { return r.height > 0 ? `block ${sats(r.height)}` : 'a transaction not yet in a block'; }
+function pqWhy(r) {
+  const p = vault._pq || {}, many = p.keys > 1;
+  if (r.state === 'unknown') return 'This address is of a kind this app does not know, so it says nothing about its keys rather than guess.';
+  if (r.state === 'output') return r.script === 'p2tr'
+    ? `A taproot output holds the public key itself, not a hash of it. The key has been public since this address was first paid (${pqWhen(r)}), whether or not anything is ever spent from it.`
+    : `The key is written in the output script itself, so it has been public since this address was first paid (${pqWhen(r)}).`;
+  if (r.state === 'revealed') return `${r.spends === 1 ? 'A transaction has' : sats(r.spends) + ' transactions have'} spent from this address, ${r.spends === 1 ? '' : 'the first '}in ${pqWhen(r)}. A spend carries ${many ? `the whole script, with all ${p.keys} of its public keys` : 'the public key'}, so any coin at this address now, or paid to it later, sits behind published keys.${many ? ` Taking it would need the private keys for ${p.threshold} of them.` : ''}`;
+  return `Nothing has been spent from this address, so the chain holds only a hash of ${many ? 'its script' : 'its key'}.${r.keys_seen ? ` ${sats(r.keys_seen)} of its ${p.keys} keys ${r.keys_seen === 1 ? 'is' : 'are'} also used at an address that has been spent from, so ${r.keys_seen === 1 ? 'that key is' : 'those keys are'} public; this address’s script is still unpublished.` : ''} Its keys are published for the first time when a coin here is spent.`;
+}
+function pqTag(r) {
+  if (!r) return '';
+  if (r.state === 'unknown') return `<span class="tag pq-na" title="${esc(pqWhy(r))}">keys not assessed</span>`;
+  const one = r.state === 'output' || !((vault._pq || {}).keys > 1);
+  return pqOpen(r) ? `<span class="tag pq-open" title="${esc(pqWhy(r))}">${one ? 'key' : 'keys'} public</span>` : `<span class="tag pq-hash" title="${esc(pqWhy(r))}">behind a hash</span>`;
+}
+function pqGroup(c) { const r = pqRow(c.index); return !r ? 'Keys not read yet' : r.state === 'unknown' ? 'Keys not assessed' : pqOpen(r) ? 'Public keys published' : 'Behind a hash'; }
+async function loadExposure() {
+  const v = vault; if (!v || !v._history) return;
+  const sig = v._history.map(h => h.txid + ':' + h.height + ':' + h.index).join(',');
+  if (v._pq && v._pq.sig === sig) return;
+  let r;
+  try { r = await invoke('vault_exposure', { name: v.name, history: v._history.map(h => [h.txid, h.height, h.index]) }); }
+  catch (e) { r = { applies: true, rows: [], error: String(e) }; }
+  r.sig = sig; r.by = new Map((r.rows || []).map(x => [x.index, x]));
+  if (!vault || vault.name !== v.name) return;
+  vault._pq = r;
+  if ($('#s-coins').classList.contains('on')) { if (recPage.kind === 'coin' && recPage.id) recPageOpen('coin', recPage.id); else renderCoins2(); }
+  if ($('#s-addresses').classList.contains('on')) { if (recPage.kind === 'addr' && recPage.id) recPageOpen('addr', recPage.id); else renderAddresses(); }
+}
+function paintExposure() {
+  const box = $('#pq-card'); if (!box) return;
+  const p = vault && vault._pq, coins = (vault && vault._coins) || [];
+  if (!p || !p.applies) { box.hidden = true; return; }
+  if (p.error) { box.hidden = false; box.innerHTML = `<div class="pq-head">Public keys and quantum computers</div><div class="muted">Not worked out: ${esc(p.error)}</div>`; return; }
+  const sum = (f) => { const cs = coins.filter(c => f(pqRow(c.index))); return [cs.length, cs.reduce((a, c) => a + c.value, 0)]; };
+  const [nOut, vOut] = sum(r => r && r.state === 'output'), [nRev, vRev] = sum(r => r && r.state === 'revealed'), [nHash, vHash] = sum(r => r && r.state === 'hashed'), [nNa, vNa] = sum(r => !r || r.state === 'unknown');
+  const nOpen = nOut + nRev, vOpen = vOut + vRev, tot = coins.reduce((a, c) => a + c.value, 0), many = p.keys > 1;
+  const line = (n, v, tag, words) => n ? `<span>${tag}</span><span>${words}</span><span class="r">${sats(n)} coin${n === 1 ? '' : 's'} · ${sats(v)} sats</span>` : '';
+  const head = !coins.length ? 'This vault holds no coins.'
+    : nOpen ? `<b>${sats(nOpen)} of ${sats(coins.length)} coin${coins.length === 1 ? '' : 's'}</b> (${sats(vOpen)} of ${sats(tot)} sats) ${nOpen === 1 ? 'sits' : 'sit'} behind public keys that are already published.`
+    : nNa ? `None of the coins this app could assess has its public keys published.` : `No coin here has its public keys published: all ${sats(coins.length)} ${coins.length === 1 ? 'is' : 'are'} behind a hash.`;
+  // the addresses whose keys are published, holding coins first, then the empty ones (a later deposit there would be exposed)
+  const openRows = (p.rows || []).filter(pqOpen).map(r => { const here = coins.filter(c => c.index === r.index); return { r, n: here.length, v: here.reduce((a, c) => a + c.value, 0), a: ((renderAddresses.rows || []).find(x => x.index === r.index) || {}).address || '' }; }).sort((a, b) => b.v - a.v || a.r.index - b.r.index);
+  const held = openRows.filter(x => x.n), empty = openRows.filter(x => !x.n);
+  const scheme = p.scheme === 'tweak' ? `Every address of this vault has its own keys, each made from a vault key and a secret kept in the recovery line. To someone who has only the chain, a published key at one address says nothing about any other address. Someone who also holds the recovery line can work out the public keys of every address: to them, no coin here is behind a hash.`
+    : p.scheme === 'fixed' ? `This vault has one address, used every time. Once anything is spent from it, its ${many ? 'keys are' : 'key is'} public for good, and every coin it holds afterwards sits behind ${many ? 'them' : 'it'}.`
+    : `Every address of this wallet has its own keys, derived from extended public keys. To someone who has only the chain, a published key at one address says nothing about any other. Someone who holds the descriptor or an extended public key can work out the public keys of every address: to them, no coin here is behind a hash.${p.fixed_keys ? ` ${sats(p.fixed_keys)} of this vault’s keys ${p.fixed_keys === 1 ? 'is' : 'are'} the same at every address, so ${p.fixed_keys === 1 ? 'it is' : 'they are'} public once any address is spent from; an unspent address’s script is still unpublished, because it also holds the other keys.` : ''}`;
+  box.hidden = false;
+  box.innerHTML = `<div class="pq-head">Public keys and quantum computers</div>
+    <div>${head}</div>
+    ${coins.length ? `<div class="pq-sum">${line(nOut, vOut, '<span class="tag pq-open">key public</span>', 'the key is in the output itself (taproot), spent or not')}${line(nRev, vRev, `<span class="tag pq-open">${many ? 'keys' : 'key'} public</span>`, 'published by an earlier spend from the same address')}${line(nHash, vHash, '<span class="tag pq-hash">behind a hash</span>', 'nothing spent from the address: the keys are on no chain')}${line(nNa, vNa, '<span class="tag pq-na">not assessed</span>', 'a kind of address this app does not know, or not read yet')}</div>` : ''}
+    <details><summary>What this means, exactly${openRows.length ? `, and the ${sats(openRows.length)} address${openRows.length === 1 ? '' : 'es'} with published keys` : ''}</summary>
+      <div>
+        <p><b>The definition.</b> A quantum computer running Shor’s algorithm could work out a private key <b>from its public key</b>. It cannot do that from a hash of the key: Grover’s algorithm weakens a hash without breaking it. So a coin is within reach only when the public keys its script needs are already published. No computer able to do this is known to exist; this marks what one would reach first.</p>
+        <p><b>Published in the output.</b> A taproot address <i>is</i> a public key, so a coin paid to one has its key public from that moment, spent or not.</p>
+        <p><b>Published by a spend.</b> Every other kind of address here is a hash. Spending from it puts ${many ? 'the script and every public key in it' : 'the public key'} into the transaction, for good. A coin still at that address, or paid to it again later, then sits behind published keys.${many ? ` This vault needs ${p.threshold} of ${p.keys} keys, so taking such a coin means finding ${p.threshold} private keys, not one.` : ''}</p>
+        <p><b>Behind a hash.</b> Nothing has been spent from the address. Its keys are published for the first time when the coin is spent, and are public while that transaction waits for a block. Moving a coin does not avoid that moment; it only ends the standing exposure.</p>
+        <p><b>This vault.</b> ${scheme}</p>
+        <p><b>What is not seen here.</b> Only the chain is read. A public key given out another way is not counted: a signed message for an address, or a descriptor, recovery line or extended key handed to a service or another person.</p>
+        ${held.length ? `<table class="tbl"><thead><tr><th>Address holding coins</th><th>Kind</th><th>Public since</th><th class="r">Coins</th><th class="r">Amount</th></tr></thead><tbody>${held.map(x => `<tr class="rowpick" data-pq-addr="${esc(x.a)}"><td class="mono" title="${esc(x.a)}">${x.a ? esc(x.a.slice(0, 22)) + '…' : fmtIndex(x.r.index)}</td><td>${PQ_SCRIPT[x.r.script] || x.r.script}</td><td title="${esc(x.r.txid)}">${x.r.state === 'output' ? 'first paid in ' : 'first spend in '}${pqWhen(x.r)}</td><td class="r">${sats(x.n)}</td><td class="r">${sats(x.v)} sats</td></tr>`).join('')}</tbody></table>` : ''}
+        ${empty.length ? `<p class="muted" style="margin-top:8px">${sats(empty.length)} more address${empty.length === 1 ? ' has' : 'es have'} published keys and hold${empty.length === 1 ? 's' : ''} nothing now. A payment to ${empty.length === 1 ? 'it' : 'any of them'} would arrive behind published keys: ${empty.slice(0, 6).map(x => `<a href="#" class="mono" data-pq-addr="${esc(x.a)}">${x.a ? esc(x.a.slice(0, 14)) + '…' : fmtIndex(x.r.index)}</a>`).join(', ')}${empty.length > 6 ? ' and ' + sats(empty.length - 6) + ' more (on Addresses, show Public keys published)' : ''}.</p>` : ''}
+      </div>
+    </details>`;
+  const d = box.querySelector('details'); d.open = !!paintExposure.open; d.addEventListener('toggle', () => { paintExposure.open = d.open; });
+}
+document.addEventListener('click', (e) => { const a = e.target.closest('[data-pq-addr]'); if (!a || !a.dataset.pqAddr) return; e.preventDefault(); show('addresses'); Promise.resolve(renderAddresses()).then(() => recPageOpen('addr', a.dataset.pqAddr)); });
+
 // ---------- coins: one unspent output each, and a record of its own ----------
 function coinKey(c) { return `output:${c.txid}:${c.vout}`; }
 function coinAddr(c) { const r = (renderAddresses.rows || []).find(r => r.index === c.index); return r ? r.address : ''; }
@@ -1474,15 +1558,17 @@ function renderCoins2() {
   if (!vault) return;
   listControls($('#coin-ctl'), 'coin', [
     { key: 'sort', label: 'Sort', def: 'big', options: [['big', 'Largest'], ['small', 'Smallest'], ['new', 'Newest'], ['old', 'Oldest']] },
-    { key: 'group', label: 'Group', def: 'none', options: [['none', 'None'], ['addr', 'Address'], ['status', 'Status'], ['prov', 'Who knows']] },
-    { key: 'prov', label: 'Who knows', def: 'all', options: [['all', 'All'], ['kyc', 'KYC'], ['known', 'Known'], ['private', 'Private'], ['unknown', 'Unclassified'], ['frozen', 'Frozen']] }], renderCoins2);
-  const sort = listPref('coin', 'sort', 'big'), group = listPref('coin', 'group', 'none'), pf = listPref('coin', 'prov', 'all');
+    { key: 'group', label: 'Group', def: 'none', options: [['none', 'None'], ['addr', 'Address'], ['status', 'Status'], ['prov', 'Who knows'], ['pq', 'Public keys']] },
+    { key: 'prov', label: 'Who knows', def: 'all', options: [['all', 'All'], ['kyc', 'KYC'], ['known', 'Known'], ['private', 'Private'], ['unknown', 'Unclassified'], ['frozen', 'Frozen']] },
+    { key: 'pq', label: 'Public keys', def: 'all', options: [['all', 'All'], ['open', 'Published'], ['hash', 'Behind a hash']] }], renderCoins2);
+  const sort = listPref('coin', 'sort', 'big'), group = listPref('coin', 'group', 'none'), pf = listPref('coin', 'prov', 'all'), qf = listPref('coin', 'pq', 'all');
+  paintExposure();
   provReady(renderCoins2);
   const hk = (c) => c.height > 0 ? c.height : 9e9;   // unconfirmed is the newest there is
   const all = (vault._coins || []).slice().sort({ big: (a, b) => b.value - a.value, small: (a, b) => a.value - b.value, new: (a, b) => hk(b) - hk(a) || b.value - a.value, old: (a, b) => hk(a) - hk(b) || b.value - a.value }[sort]);
   const q = ($('#coin-find').value || '').trim().toLowerCase();
-  const hits = all.filter(c => (pf === 'all' || (pf === 'frozen' ? provFrozen(c.txid + ':' + c.vout) : provStatus(c.txid + ':' + c.vout) === pf)) && (!q || (coinKey(c) + ' ' + coinAddr(c) + ' ' + labelOf(coinKey(c)) + ' ' + ((vault.notes || {})[coinKey(c)] || '')).toLowerCase().includes(q)));
-  const gkey = group === 'addr' ? (c) => { const a = coinAddr(c); return a ? (labelOf('addr:' + a) ? labelOf('addr:' + a) + ' \u00b7 ' + shortAddr(a) : shortAddr(a)) : 'Address unknown'; } : group === 'prov' ? (c) => PROV_WORD[provStatus(c.txid + ':' + c.vout)] : group === 'status' ? (c) => c.height > 0 ? 'Confirmed' : 'Unconfirmed' : null;
+  const hits = all.filter(c => (qf === 'all' || (qf === 'open') === pqOpen(pqRow(c.index))) && (pf === 'all' || (pf === 'frozen' ? provFrozen(c.txid + ':' + c.vout) : provStatus(c.txid + ':' + c.vout) === pf)) && (!q || (coinKey(c) + ' ' + coinAddr(c) + ' ' + labelOf(coinKey(c)) + ' ' + ((vault.notes || {})[coinKey(c)] || '')).toLowerCase().includes(q)));
+  const gkey = group === 'addr' ? (c) => { const a = coinAddr(c); return a ? (labelOf('addr:' + a) ? labelOf('addr:' + a) + ' \u00b7 ' + shortAddr(a) : shortAddr(a)) : 'Address unknown'; } : group === 'prov' ? (c) => PROV_WORD[provStatus(c.txid + ':' + c.vout)] : group === 'status' ? (c) => c.height > 0 ? 'Confirmed' : 'Unconfirmed' : group === 'pq' ? pqGroup : null;
   if (gkey) hits.sort((a, b) => gkey(a).localeCompare(gkey(b)) || all.indexOf(a) - all.indexOf(b));
   const tb = $('#coin-rows'); tb.innerHTML = '';
   if (!hits.length) tb.innerHTML = `<tr><td class="muted" colspan="7">${all.length ? (pf !== 'all' ? `no ${pf === 'frozen' ? 'frozen' : PROV_WORD[pf].toLowerCase()} coins here` : 'nothing here matches that') : 'no coins yet: nothing has arrived, or nothing is left unspent'}</td></tr>`;
@@ -1492,7 +1578,7 @@ function renderCoins2() {
     const k = coinKey(c), addr = coinAddr(c), tip = vault._height || 0, deep = c.height > 0 && tip ? tip - c.height + 1 : 0, op = c.txid + ':' + c.vout;
     const tr = document.createElement('tr'); tr.className = 'rowpick' + (coinSel.has(op) ? ' picked' : ''); tr.dataset.coin = k; tr.dataset.op = op;
     const fz = provFrozen(op);
-    tr.innerHTML = `<td class="tick"><input type="checkbox" data-sel="${op}" ${coinSel.has(op) ? 'checked' : ''}${fz ? ' disabled title="Frozen: thaw it on its page to spend it"' : ''} aria-label="Tick this coin"></td><td>${lblHtml(k)}</td><td>${provTag(provOf(op))}${fz ? ' ' + provFrozenTag(op) : ''}</td><td class="r" style="font-variant-numeric:tabular-nums">${sats(c.value)} sats${(() => { const f = txFacts[vault.name]; return f && f.now && f.ccy ? `<small class="muted" style="display:block;font-size:11.5px">${worth(c.value, f.now, f.ccy)} now</small>` : ''; })()}</td><td><span class="mono">${c.txid.slice(0, 8)}…:${c.vout}</span>${vault._rotating && c.index !== undefined ? ' <span class="muted">· ' + fmtIndex(c.index) + '</span>' : ''}</td><td class="mono" title="${esc(addr)}">${addr ? esc(addr.slice(0, 18)) + '…' : '—'}</td><td class="r ${c.height > 0 ? 'ok' : 'muted'}">${c.height > 0 ? (deep ? sats(deep) + ' deep' : 'confirmed') : 'unconfirmed'}</td>`;
+    tr.innerHTML = `<td class="tick"><input type="checkbox" data-sel="${op}" ${coinSel.has(op) ? 'checked' : ''}${fz ? ' disabled title="Frozen: thaw it on its page to spend it"' : ''} aria-label="Tick this coin"></td><td>${lblHtml(k)}</td><td>${provTag(provOf(op))}${fz ? ' ' + provFrozenTag(op) : ''}</td><td class="r" style="font-variant-numeric:tabular-nums">${sats(c.value)} sats${(() => { const f = txFacts[vault.name]; return f && f.now && f.ccy ? `<small class="muted" style="display:block;font-size:11.5px">${worth(c.value, f.now, f.ccy)} now</small>` : ''; })()}</td><td><span class="mono">${c.txid.slice(0, 8)}…:${c.vout}</span>${vault._rotating && c.index !== undefined ? ' <span class="muted">· ' + fmtIndex(c.index) + '</span>' : ''}</td><td class="mono" title="${esc(addr)}">${addr ? esc(addr.slice(0, 18)) + '…' : '—'}</td><td class="r ${c.height > 0 ? 'ok' : 'muted'}">${c.height > 0 ? (deep ? sats(deep) + ' deep' : 'confirmed') : 'unconfirmed'}${pqRow(c.index) ? '<small style="display:block;margin-top:3px">' + pqTag(pqRow(c.index)) + '</small>' : ''}</td>`;
     tr.addEventListener('click', (e) => { if (e.target.closest('.lbl, input')) return; openCoin(c); });
     tb.appendChild(tr);
   }
@@ -1670,7 +1756,7 @@ async function vaultReport() {
     }
     blocks.push({ kind: 'heading', text: 'Keys' });
     blocks.push({ kind: 'facts', rows: vault.keys.map(k => { const x = /^\[([0-9a-f]{8})\/([^\]]+)\]/.exec(k.pubkey); const pf = packedForm(k.pubkey), d = k.device && typeof deviceOf === 'function' && k.device !== 'card' ? deviceOf(k.device).name : pf ? modelName(pf, !!(pf & 0x80), false) : 'security key';
-      return [k.name, x ? `${d} · fingerprint ${x[1]} · m/${x[2]}` : `${d}${k.serial ? ' · serial ' + k.serial : ''}${vault.ext ? ' · a fixed key' : ''}`]; }) });
+      return [k.name, x ? `${d} · fingerprint ${x[1]} · m/${x[2]}` : `${d}${k.serial ? ' · serial ' + serialText(k.serial, packedForm(k.pubkey)) : ''}${vault.ext ? ' · a fixed key' : ''}`]; }) });
     const coins = (vault._coins || []).slice().sort((a, b) => b.value - a.value);
     if (coins.length) {
       blocks.push({ kind: 'heading', text: `Coins held (${coins.length})` });
@@ -2061,9 +2147,9 @@ function recPageOpen(kind, id) {
   if (since && isFinite(since)) money_.push(['Held since', dateOf(since) + `<small class="muted"> \u00b7 ${Math.max(0, Math.floor((Date.now() / 1000 - since) / 86400))} days</small>`]);
   const chain = kind === 'coin'
     ? [['Amount', sats(coin.value) + ' sats'], ['Output', `<a href="#" class="mono" data-go-tx="${coin.txid}">${coin.txid}</a>:${coin.vout}`], ['Address', (() => { const a = coinAddr(coin); return a ? `<a href="#" class="mono" data-go-addr="${esc(a)}">${esc(a)}</a>` : 'not known until the next sync'; })()],
-       ['Status', coin.height > 0 ? `in block ${sats(coin.height)}${tip ? ' \u00b7 ' + sats(tip - coin.height + 1) + ' deep' : ''}` : 'not in a block yet']]
+       ['Status', coin.height > 0 ? `in block ${sats(coin.height)}${tip ? ' \u00b7 ' + sats(tip - coin.height + 1) + ' deep' : ''}` : 'not in a block yet'], ...(pqRow(coin.index) ? [['Public keys', pqTag(pqRow(coin.index)) + ' ' + esc(pqWhy(pqRow(coin.index)))]] : [])]
     : [['Address', `<span class="mono" style="word-break:break-all;-webkit-user-select:text;user-select:text">${esc(id)}</span>`], ['Chain', `${row.chain === 'change' ? 'change \u2014 the app sends what is left over here' : 'receive \u2014 one to hand out'}${vault._rotating ? ' \u00b7 ' + fmtIndex(row.index) : ''}`],
-       ['Holding', held ? `${sats(held)} sats in ${sats(H.length)} coin${H.length === 1 ? '' : 's'} \u2014 listed below` : ((vault._history || []).some(x => x.index === row.index) ? 'nothing now \u2014 it has been used and spent from' : 'nothing yet \u2014 this address has never been used')]];
+       ['Holding', held ? `${sats(held)} sats in ${sats(H.length)} coin${H.length === 1 ? '' : 's'} \u2014 listed below` : ((vault._history || []).some(x => x.index === row.index) ? 'nothing now \u2014 it has been used and spent from' : 'nothing yet \u2014 this address has never been used')], ...(pqRow(row.index) ? [['Public keys', pqTag(pqRow(row.index)) + ' ' + esc(pqWhy(pqRow(row.index)))]] : [])];
   provReady(() => { if (recPage.kind === kind && recPage.id === id) recPageOpen(kind, id); });
   if (kind === 'coin') { const dd = provOf(id); chain.push(['Who can link it', `${provTag(dd)}${provAfter(dd)}${dd && dd.cluster_size > 1 ? `<small class="muted">one of ${sats(dd.cluster_size)} coins the chain shows controlled together</small>` : ''}${provTrail(dd)}${provPick('output:' + id, { addrs: [coinAddr(coin)].filter(Boolean), who: 'Who was on the other side', note: 'What you say on the coin itself comes before its address\u2019s mark and its transaction\u2019s.' })}`]); }
   if (kind === 'coin') { const dd = provOf(id); if (dd && dd.records && dd.records.length) chain.push(['Public records', recList(dd.records)]); }
@@ -3687,10 +3773,18 @@ const isNitro = (form) => (form & 0x0F) === FORM_NITROKEY3;
 const FORM_TOKEN2 = 11, FORM_TOKEN2_CARD = 12, FORM_TOKEN2_KEY = 13;
 const isToken2 = (form) => [FORM_TOKEN2, FORM_TOKEN2_CARD, FORM_TOKEN2_KEY].includes(form & 0x0F);
 const isCard = (form) => (form & 0x0F) === FORM_TOKEN2_CARD;
+// forms 9 and 10 are a CanoKey (cards.rs): 10 the Canary (USB-C, the model on sale), 9 any other (the Pigeon, USB-A).
+// Which one is said by the key's own admin applet. It is touched, on the pad its light sits in, like a YubiKey.
+const FORM_CANOKEY = 9, FORM_CANOKEY_CANARY = 10;
+const isCano = (form) => [FORM_CANOKEY, FORM_CANOKEY_CANARY].includes(form & 0x0F);
+// a key that cannot keep a secret behind its PIN (a CanoKey has no OpenPGP private objects): it signs, and that is all
+// a CanoKey's serial is shown the way its maker shows it (eight hex digits), every other maker's as the number on the key
+const serialText = (serial, form) => isCano(form || 0) ? ((serial >>> 0).toString(16).toUpperCase().padStart(8, '0')) : String(serial);
+const NO_SECRET = 'It signs like any other key, but it has nowhere to keep a secret behind its PIN';
 const hasButton = (form) => !isCard(form);
-const modelName = (form, nfc, asked = true) => ({ 1: nfc ? 'YubiKey 5 NFC' : asked ? 'YubiKey 5 (USB-A)' : 'YubiKey 5, USB-A', 2: 'YubiKey 5 Nano', 3: nfc ? 'YubiKey 5C NFC' : asked ? 'YubiKey 5C' : 'YubiKey 5, USB-C', 4: 'YubiKey 5C Nano', 5: 'YubiKey 5Ci', [FORM_TOKEN2]: 'Token2 key or card', [FORM_TOKEN2_CARD]: 'Token2 smart card', [FORM_TOKEN2_KEY]: 'Token2 security key', [FORM_NITROKEY3]: 'Nitrokey 3' }[form & 0x0F] || 'security key');
+const modelName = (form, nfc, asked = true) => ({ 1: nfc ? 'YubiKey 5 NFC' : asked ? 'YubiKey 5 (USB-A)' : 'YubiKey 5, USB-A', 2: 'YubiKey 5 Nano', 3: nfc ? 'YubiKey 5C NFC' : asked ? 'YubiKey 5C' : 'YubiKey 5, USB-C', 4: 'YubiKey 5C Nano', 5: 'YubiKey 5Ci', [FORM_TOKEN2]: 'Token2 key or card', [FORM_TOKEN2_CARD]: 'Token2 smart card', [FORM_TOKEN2_KEY]: 'Token2 security key', [FORM_NITROKEY3]: 'Nitrokey 3', [FORM_CANOKEY]: 'CanoKey', [FORM_CANOKEY_CANARY]: 'CanoKey Canary' }[form & 0x0F] || 'security key');
 // where a key is touched, in words: a YubiKey on its gold contact (a Nano: the strip along its edge), a Nitrokey 3 on its top, a Token2 key on its button
-const touchWhere = (form) => isNitro(form) ? 'top of the key' : isToken2(form) ? 'button' : [2, 4].includes(form & 0x0F) ? 'gold strip' : 'gold contact';
+const touchWhere = (form) => isNitro(form) ? 'top of the key' : isToken2(form) ? 'button' : isCano(form) ? 'pad' : [2, 4].includes(form & 0x0F) ? 'gold strip' : 'gold contact';
 // a card sits in a reader rather than a port; the words for where it is follow the shape
 const inWords = (form) => isCard(form) ? 'in the reader' : 'plugged in';
 const notInWords = (form) => isCard(form) ? 'not in a reader' : 'not plugged in';
@@ -3704,7 +3798,7 @@ const pinpadBtn = (c, extra = '') => c && c.pinpad ? `<button type="button" clas
 function keyArt(form, nfc, h = 44) {
   const f = form & 0x0F, usbC = [3, 4, 5].includes(f), nano = [2, 4].includes(f);
   // a Nitrokey 3 or a Token2 is the silhouette the device chooser draws, at this height (a Token2 of unknown shape is drawn as the key)
-  const house = f === FORM_NITROKEY3 ? 'nitrokey3' : f === FORM_TOKEN2_CARD ? 'token2card' : isToken2(f) ? 'token2key' : null;
+  const house = f === FORM_NITROKEY3 ? 'nitrokey3' : f === FORM_TOKEN2_CARD ? 'token2card' : isToken2(f) ? 'token2key' : isCano(f) ? 'canokey' : null;
   if (house) { const w = Math.round(h * 72 / 56); return deviceOf(house).svg.replace('<svg ', `<svg style="width:${w}px;height:${h}px;flex:0 0 auto;color:var(--ink)" `); }
   const plug = usbC ? '<rect x="15" y="2" width="14" height="9" rx="4.5" fill="none" stroke="var(--muted)" stroke-width="1.8"/>' : '<rect x="12" y="2" width="20" height="12" rx="1.5" fill="none" stroke="var(--muted)" stroke-width="1.8"/><rect x="16" y="5" width="4" height="4" fill="var(--muted)"/><rect x="24" y="5" width="4" height="4" fill="var(--muted)"/>';
   const top = usbC ? 10 : 13;
@@ -3716,7 +3810,7 @@ function keyArt(form, nfc, h = 44) {
   const unit = h / 75;   // one scale for every model, so a Nano is drawn as small as it is
   return `<svg viewBox="0 0 44 ${H}" height="${Math.round(H * unit)}" width="${Math.round(44 * unit)}" aria-hidden="true" style="flex:0 0 auto">${plug}${body}</svg>`;
 }
-const keyGlyph = (pub) => isToken2(packedForm(pub)) ? `<span class="devart">${deviceOf(isCard(packedForm(pub)) ? 'token2card' : 'token2key').svg}</span>` : isNano(pub)
+const keyGlyph = (pub) => isCano(packedForm(pub)) ? `<span class="devart">${deviceOf('canokey').svg}</span>` : isToken2(packedForm(pub)) ? `<span class="devart">${deviceOf(isCard(packedForm(pub)) ? 'token2card' : 'token2key').svg}</span>` : isNano(pub)
   ? '<svg viewBox="0 0 44 84" width="34" height="65" aria-hidden="true"><circle class="khalo" cx="22" cy="65" r="15"/><rect class="kplug" x="13" y="38" width="18" height="14" rx="2"/><rect class="kbody" x="7" y="50" width="30" height="30" rx="7"/><circle class="kring" cx="22" cy="65" r="7"/><circle class="kdot" cx="22" cy="65" r="2"/></svg>'
   : '<svg viewBox="0 0 44 84" width="34" height="65" aria-hidden="true"><circle class="khalo" cx="22" cy="40" r="17"/><rect class="kplug" x="13" y="2" width="18" height="14" rx="2"/><rect class="kbody" x="5" y="14" width="34" height="66" rx="8"/><circle class="kring" cx="22" cy="40" r="9"/><circle class="kdot" cx="22" cy="40" r="2.5"/></svg>';
 // the ring: one arc per signature the vault needs, filled as they arrive; the centre turns green when it can be sent
@@ -3754,7 +3848,7 @@ const canSign0 = (st, k) => !st.ready && k.signed < st.inputs && cards.some(c =>
 // One drawn scene for where the person is: key and arrow at the port, key seated, finger on the contact.
 // `form` picks the key: a Nano sits nearly flush and is touched on the gold strip along its top edge.
 function guideArt(step, form) {
-  const f = form & 0x0F, nano = [2, 4].includes(f), usbA = [1, 2].includes(f), seated = step !== 'plug';
+  const f = form & 0x0F, nano = [2, 4].includes(f), usbA = [1, 2, FORM_CANOKEY].includes(f), seated = step !== 'plug';
   if (isCard(form)) {
     // a smart card: it goes into a reader on the desk, chip first, and there is no touch step at all — a card asked to
     // show the touch scene shows itself seated, since its PIN alone signs
@@ -3773,6 +3867,11 @@ function guideArt(step, form) {
     const x = seated ? 60 : 26;
     key = `<g${seated ? '' : ' class="g-nudge"'}><rect class="g-line" x="${x + 84}" y="58" width="20" height="16" rx="3"/><rect class="g-ink" x="${x}" y="48" width="88" height="36" rx="8"/><circle class="g-hole" cx="${x + 12}" cy="66" r="4"/><circle class="g-ring" cx="${x + 52}" cy="66" r="9"/><circle class="g-led${step === 'touch' ? ' g-blink' : ''}" cx="${x + 52}" cy="66" r="2.6"/></g>`;
     touchAt = [x + 52, 66];
+  } else if (isCano(form)) {
+    // a CanoKey: a short rounded stick, its touch pad a ring with the light in it, no lanyard hole
+    const x = seated ? 72 : 38;
+    key = `<g${seated ? '' : ' class="g-nudge"'}><rect class="g-line" x="${x + 72}" y="${usbA ? 55 : 58}" width="${usbA ? 24 : 20}" height="${usbA ? 22 : 16}" rx="${usbA ? 1.5 : 6}"/><rect class="g-ink" x="${x}" y="46" width="76" height="40" rx="12"/><circle class="g-ring" cx="${x + 42}" cy="66" r="10"/><circle class="g-led${step === 'touch' ? ' g-blink' : ''}" cx="${x + 42}" cy="66" r="2.6"/></g>`;
+    touchAt = [x + 42, 66];
   } else if (isNitro(form)) {
     // a Nitrokey 3: the flat wedge, widest at the plug, the whole top face its touch; a finger mark and a lanyard slot
     const x = seated ? 60 : 26;
@@ -3898,10 +3997,10 @@ async function renderSign() {
   }
   const c = usable[0]; const k = vault.keys.find(k => k.pubkey === c.pubkey), nano = [2, 4].includes(c.form & 0x0F), where = touchWhere(c.form), card = isCard(c.form);
   $('#sign-title').textContent = `Enter the PIN for ${q(k.name)}`;
-  $('#sign-text').textContent = `${modelName(c.form, c.nfc)} · serial ${c.serial}. ` + (card ? 'Press Enter: the card signs on its own, there is nothing to touch.' : isToken2(c.form) ? 'Press Enter, then press the button on the key when its light flashes.' : isNitro(c.form) ? 'Press Enter, then press the key when its light flashes.' : 'Press Enter, then touch the key when its light flashes.')
+  $('#sign-text').textContent = `${modelName(c.form, c.nfc)} · serial ${serialText(c.serial, c.form)}. ` + (card ? 'Press Enter: the card signs on its own, there is nothing to touch.' : isToken2(c.form) ? 'Press Enter, then press the button on the key when its light flashes.' : isNitro(c.form) ? 'Press Enter, then press the key when its light flashes.' : 'Press Enter, then touch the key when its light flashes.')
     + (c.pinpad ? ' Or type it on the reader\u2019s own keypad instead.' : '');
   // a Token2 has no one-time-code keyboard: the warning about touching early is a Yubico one
-  $('#pin-field').hidden = false; $('#sign-warn').hidden = isToken2(c.form); $('#sign-btn').disabled = false; $('#sign-pinpad').hidden = !c.pinpad;
+  $('#pin-field').hidden = false; $('#sign-warn').hidden = isToken2(c.form) || isCano(c.form); $('#sign-btn').disabled = false; $('#sign-pinpad').hidden = !c.pinpad;
   paintGuide('pin', c.form || 3);
   // hands stay on the keyboard: the PIN field takes focus once when a key that can sign appears, and Enter signs
   if (renderSign.focusedFor !== c.pubkey) { renderSign.focusedFor = c.pubkey; if (!document.activeElement || document.activeElement === document.body) $('#pin').focus(); }
@@ -4151,10 +4250,10 @@ async function renderAddresses() {
     const rows = renderAddresses.kind ? all.filter(r => r.kind === renderAddresses.kind) : all;
     listControls($('#addr-ctl'), 'addr', [
       { key: 'sort', label: 'Sort', def: 'new', options: [['new', 'Newest'], ['old', 'Oldest'], ['bal', 'Balance'], ['coins', 'Coins']] },
-      { key: 'show', label: 'Show', def: 'all', options: [['all', 'All'], ['funded', 'Holding coins'], ['used', 'Used'], ['unused', 'Unused']] }], renderAddresses);
+      { key: 'show', label: 'Show', def: 'all', options: [['all', 'All'], ['funded', 'Holding coins'], ['used', 'Used'], ['unused', 'Unused'], ['pq', 'Public keys published']] }], renderAddresses);
     const sort = listPref('addr', 'sort', 'new'), show = listPref('addr', 'show', 'all');
     const balOf = (r) => coins.filter(c => c.index === r.index).reduce((a, c) => a + c.value, 0), nOf = (r) => coins.filter(c => c.index === r.index).length, usedOf = (r) => hist.some(x => x.index === r.index);
-    const ordered = (ch) => { const xs = rows.filter(r => r.chain === ch).filter(r => show === 'all' || (show === 'funded' && nOf(r) > 0) || (show === 'used' && usedOf(r)) || (show === 'unused' && !usedOf(r)));
+    const ordered = (ch) => { const xs = rows.filter(r => r.chain === ch).filter(r => show === 'all' || (show === 'funded' && nOf(r) > 0) || (show === 'used' && usedOf(r)) || (show === 'unused' && !usedOf(r)) || (show === 'pq' && pqOpen(pqRow(r.index))));
       return sort === 'old' ? xs : sort === 'bal' ? xs.slice().sort((a, b) => balOf(b) - balOf(a) || b.position - a.position) : sort === 'coins' ? xs.slice().sort((a, b) => nOf(b) - nOf(a) || b.position - a.position) : xs.slice().reverse(); };
     // the order ‹ › walks on an address's page: as listed — receive, then change
     renderAddresses.order = ['receive', 'change'].flatMap(ordered);
@@ -4165,7 +4264,7 @@ async function renderAddresses() {
         const here = coins.filter(c => c.index === r.index), bal = here.reduce((a, c) => a + c.value, 0);
         const used = hist.some(x => x.index === r.index);
         const tr = document.createElement('tr'); tr.className = 'rowpick' + (r.current ? ' cur' : '') + (r.future ? ' future' : '');
-        tr.innerHTML = `<td class="muted">${r.position}</td><td class="mono" title="${r.address}">${r.address}</td><td>${lblHtml('addr:' + r.address)}</td><td class="r" style="font-variant-numeric:tabular-nums">${bal ? sats(bal) + ' sats<small class="muted" style="display:block;font-size:11.5px">' + sats(here.length) + ' coin' + (here.length === 1 ? '' : 's') + '</small>' : '<span class="muted">—</span>'}</td><td class="r ${r.current ? 'ok' : 'muted'}">${r.current ? (chain === 'change' ? 'next change' : 'next deposit') : r.future ? 'unused · ahead' : used ? (bal ? 'in use' : 'spent') : 'unused'}</td>`;
+        tr.innerHTML = `<td class="muted">${r.position}</td><td class="mono" title="${r.address}">${r.address}</td><td>${lblHtml('addr:' + r.address)}</td><td class="r" style="font-variant-numeric:tabular-nums">${bal ? sats(bal) + ' sats<small class="muted" style="display:block;font-size:11.5px">' + sats(here.length) + ' coin' + (here.length === 1 ? '' : 's') + '</small>' : '<span class="muted">—</span>'}</td><td class="r ${r.current ? 'ok' : 'muted'}">${r.current ? (chain === 'change' ? 'next change' : 'next deposit') : r.future ? 'unused · ahead' : used ? (bal ? 'in use' : 'spent') : 'unused'}${pqRow(r.index) ? '<small style="display:block;margin-top:3px">' + pqTag(pqRow(r.index)) + '</small>' : ''}</td>`;
         tr.addEventListener('click', (e) => { if (e.target.closest('.lbl')) return; openAddress(r); });
         tb.appendChild(tr);
       }
@@ -4184,7 +4283,7 @@ async function renderMessages() {
   if (!vault) return;
   const c = cards.find(c => c.pubkey);
   $('#msg-key-sign').disabled = !c; $('#msg-key-who').textContent = c ? `${cardLabel(c)}${vault.keys.some(k => k.pubkey === c.pubkey) ? ' · ' + vault.keys.find(k => k.pubkey === c.pubkey).name : ''}` : 'plug in a key';
-  $('#msg-key-warn').hidden = !c || isToken2(c.form);   // the warning is about Yubico OTP; a Token2 has none
+  $('#msg-key-warn').hidden = !c || isToken2(c.form) || isCano(c.form);   // the warning is about Yubico OTP; a Token2 has none
   $('#msg-key-pinpad').hidden = !(c && c.pinpad);
   $('#msg-vault-note').textContent = `Proves the vault controls one of its addresses (BIP 322). It takes ${vault.threshold} of the vault's ${vault.keys.length} keys, one after another on the Sign screen, and nothing is broadcast. Verifiable here and by tools that understand BIP 322 script proofs.`;
   try { const rows = await invoke('vault_addresses', { name: vault.name, ahead: 0 }); const sel = $('#msg-vault-addr'); sel.innerHTML = rows.filter(r => !r.future).slice().reverse().map(r => `<option value="${r.index}">${vault._rotating ? fmtIndex(r.index) + ' · ' : ''}${r.address}${r.current && vault._rotating ? ' (next)' : ''}</option>`).join(''); } catch (e) { fail(e); }
@@ -4326,7 +4425,7 @@ const PENCIL = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stro
 function extKeyRow(k, i) {
   // a card in a mixed vault is a fixed key, kept bare: shown as the card it is, plugged in or not
   if (/^0[23][0-9a-f]{64}$/i.test(k.pubkey)) {
-    const card = cards.find(c => c.pubkey === k.pubkey), pf = packedForm(k.pubkey), d = deviceOf(k.device && k.device !== 'card' ? k.device : isToken2(pf) ? (isCard(pf) ? 'token2card' : 'token2key') : 'yubikey');
+    const card = cards.find(c => c.pubkey === k.pubkey), pf = packedForm(k.pubkey), d = deviceOf(k.device && k.device !== 'card' ? k.device : isToken2(pf) ? (isCard(pf) ? 'token2card' : 'token2key') : isCano(pf) ? 'canokey' : 'yubikey');
     return `<div class="keyrow vk" data-key-open="${esc(k.pubkey)}" title="Open this key\u2019s card"><span class="devart">${d.svg}</span><div class="who"><div class="name"><span class="name-text">${esc(k.name)}</span><button class="pencil" data-edit-idx="${i}" title="Rename this key">${PENCIL}</button></div><div class="muted" style="font-size:13px">${esc(d.name)} · a fixed key in this vault · <span class="mono">${esc(k.pubkey.slice(0, 12))}…</span></div></div>`
       + `<div class="kright"><div class="state ${card ? 'here' : ''}"><i></i>${card ? inWords(card.form) : notInWords(pf)}</div></div></div>`;
   }
@@ -4341,11 +4440,11 @@ function vaultKeyRow(k, i) {
   const art = card ? keyArt(card.form || 3, !!card.nfc, 52) : pf ? keyArt(pf, !!(pf & 0x80), 52) : '<svg width="24" height="24"><use href="#ring"/></svg>';
   const model = card ? modelName(card.form, card.nfc) : pf ? modelName(pf, !!(pf & 0x80), !!(pf & 0x40)) : 'security key';
   const fw = card && card.firmware ? card.firmware : ((store && store.key_fw) || {})[k.pubkey] || '';
-  const facts = [model, k.serial ? 'serial ' + k.serial : 'serial not seen on this computer yet']
+  const facts = [model, k.serial ? 'serial ' + serialText(k.serial, packedForm(k.pubkey)) : 'serial not seen on this computer yet']
     .concat(fw ? ['firmware ' + fw + (card ? '' : ' (as it said when last plugged in)')] : [])
     .concat(card ? [isCard(card.form) ? 'no button: its PIN alone signs' : 'touch ' + String(card.touch).toLowerCase()] : []);
   const seen = firstSeenWords(k.pubkey); if (seen) facts.push(seen);
-  const adv = fw ? keyAdvisories({ firmware: fw }) : [];
+  const adv = fw && !isCano(card ? card.form : pf) ? keyAdvisories({ firmware: fw }) : [];   // Yubico's list, by version number: not a CanoKey's numbering
   return `<div class="keyrow vk" data-key-open="${esc(k.pubkey)}" title="Open this key\u2019s card"><span class="keyart">${art}</span><div class="who"><div class="name"><span class="name-text">${esc(k.name)}</span><button class="pencil" data-edit-idx="${i}" title="Rename this key">${PENCIL}</button></div><div class="muted" style="font-size:13px">${esc(facts.join(' · '))} · <span class="mono">${k.pubkey.slice(0, 12)}…</span></div>${adv.map(a => `<div class="warn advline" style="font-size:13px;margin-top:6px"><b>${esc(a.id)}: ${esc(a.title)}.</b> ${esc(a.says)} ${esc(a.here)}</div>`).join('')}</div>`
     + `<div class="kright"><div class="state ${card ? 'here' : ''}"><i></i>${card ? inWords(card.form) : notInWords(pf)}</div><div class="kseal" data-seal-slot="${i}"></div></div></div>`;
 }
@@ -4375,7 +4474,7 @@ function openKeyCard(pub) {
   const fw = card && card.firmware ? card.firmware : ((store && store.key_fw) || {})[pub] || '';
   const elsewhere = store.vaults.filter(v => v.name !== vault.name && v.keys.some(x => x.pubkey === pub)).map(v => v.name);
   const seen = bare ? firstSeenWords(pub) : '';
-  const sub = bare ? [model, k.serial ? 'serial ' + k.serial : '', fw ? 'firmware ' + fw : '', vault.ext ? 'a fixed key in this vault' : ''].filter(Boolean).join(' · ') : `${model} · signs on its own device, from its seed words`;
+  const sub = bare ? [model, k.serial ? 'serial ' + serialText(k.serial, packedForm(k.pubkey)) : '', fw ? 'firmware ' + fw : '', vault.ext ? 'a fixed key in this vault' : ''].filter(Boolean).join(' · ') : `${model} · signs on its own device, from its seed words`;
   const facts = [
     bare ? ['Public key', `<span class="mono" style="font-size:12px;word-break:break-all;-webkit-user-select:text;user-select:text">${esc(pub)}</span>`] : ['Fingerprint', `<span class="mono">${esc(ext[1] || '?')}</span> · m/${esc(ext[2] || '?')}`],
     !bare ? ['Extended key', `<span class="mono" style="font-size:12px;word-break:break-all;-webkit-user-select:text;user-select:text">${esc(ext[3] || pub)}</span>`] : null,
@@ -4423,7 +4522,7 @@ function openKeyCard(pub) {
       <div class="warn" style="font-size:13px"><b>This key signs for ${uses.length === 1 ? 'one vault' : sats(uses.length) + ' vaults'}, and each loses this cosigner for good:</b><ul style="margin:6px 0 0 18px;padding:0">${uses.map(v => `<li>${esc(v.name)} \u2014 ${v.network === 'mainnet' ? 'mainnet' : esc(v.network)} \u00b7 any ${v.threshold} of ${v.keys.length} keys \u00b7 ${amount(v)}</li>`).join('')}</ul>${uses.some(v => v.keys.length === 1) ? '<div style="margin-top:6px"><b>A vault of one key is lost outright.</b></div>' : '<div style="margin-top:6px">A vault of several keys still spends with the others, but has one fewer to lose; move its coins to a new vault with a replacement key.</div>'}${!here ? '<div style="margin-top:6px">Plug the key in to go on.</div>' : ''}</div>
       ${here ? `<div class="grid2"><div class="field"><div class="label">Its admin PIN</div><input type="password" id="key-reset-pin" autocomplete="off" style="max-width:260px"></div></div>
       <div class="row"><button class="btn" type="button" id="key-reset" style="border-color:var(--no);color:var(--no)">Reset this key\u2019s signing part\u2026</button></div><div class="muted" id="key-reset-note" aria-live="polite"></div>` : ''}</div>`);
-    if (here) askTwice($('#key-reset'), `Wipe the signing part of “${k.name}” (serial ${here.serial})? ${uses.length ? uses.map(v => v.name).join(', ') + (uses.length === 1 ? ' loses' : ' lose') + ' this cosigner for good.' : ''} The key cannot be brought back.`, 'Yes, reset it', async () => {
+    if (here) askTwice($('#key-reset'), `Wipe the signing part of “${k.name}” (serial ${serialText(here.serial, here.form)})? ${uses.length ? uses.map(v => v.name).join(', ') + (uses.length === 1 ? ' loses' : ' lose') + ' this cosigner for good.' : ''} The key cannot be brought back.`, 'Yes, reset it', async () => {
       const pin = $('#key-reset-pin').value; $('#key-reset-pin').value = ''; if (!pin) return toast('Enter the admin PIN');
       $('#key-reset').disabled = true; $('#key-reset-note').textContent = 'Resetting\u2026';
       try { store = await invoke('card_reset', { reader: here.reader, adminPin: pin, serial: here.serial }); if (vault) vault = store.vaults.find(v => v.name === vault.name) || vault; toast(`${k.name} is factory-fresh again. Its vaults keep the record of the key it was; a new key can be set up on it.`, 9000); closeKeyCard(); renderKeys(); }
@@ -4875,12 +4974,13 @@ function paintKeyLife() {
   $('#key-life').hidden = false;
   const plugged = cards.length, keys = vault ? vault.keys : [];
   const fwOf = (pk) => { const c = cards.find(c => c.pubkey === pk); return (c && c.firmware) || ((store && store.key_fw) || {})[pk] || ''; };
-  const known = keys.filter(k => fwOf(k.pubkey)), hit = known.filter(k => keyAdvisories({ firmware: fwOf(k.pubkey) }).length);
+  const known = keys.filter(k => fwOf(k.pubkey)), hit = known.filter(k => !isCano(packedForm(k.pubkey)) && keyAdvisories({ firmware: fwOf(k.pubkey) }).length);
+  const canoN = known.filter(k => isCano(packedForm(k.pubkey))).length;
   $('#key-life').innerHTML = `<div class="label">Age, end of life and warranty</div>
-    <div class="muted" style="font-size:13px">A key tells this computer its serial and, for a YubiKey, its firmware version and its shape; a Token2 says its serial and nothing more. It does <b>not</b> carry the day it was made, an end-of-life date, or anything about a warranty \u2014 so none is shown here, because a guessed one would be worse than nothing. A Nitrokey 3 keeps its firmware version for Nitrokey App 2, which can also update it.</div>
+    <div class="muted" style="font-size:13px">A key tells this computer its serial and, for a YubiKey, its firmware version and its shape; a CanoKey says its serial, its model and its firmware version; a Token2 says its serial and nothing more. It does <b>not</b> carry the day it was made, an end-of-life date, or anything about a warranty \u2014 so none is shown here, because a guessed one would be worse than nothing. A Nitrokey 3 keeps its firmware version for Nitrokey App 2, which can also update it.</div>
     <div class="muted" style="font-size:13px;margin-top:8px">Yubico retires a whole <b>product line</b>, not your particular key, and sets no date in advance: their policy is six months\u2019 notice before a product stops being sold, and support for a year after that. A warranty runs from a purchase this app knows nothing about. The nearest thing to an age it can honestly give is when this computer first saw each key, which is a floor and never the real age.</div>
     <div class="muted" style="font-size:13px;margin-top:8px">The firmware each key reports <b>is</b> checked, here on this computer, against advisories known when this app was built (${esc(ADVISORIES_AS_OF)}). Nothing is asked of anyone: a question like \u201cis serial 12345678 still supported?\u201d would hand over a list of exactly which keys guard this vault.</div>
-    <div class="${hit.length ? 'warn' : 'muted'}" style="font-size:13px;margin-top:8px">${!keys.length ? '' : `The firmware of ${sats(known.length)} of this vault\u2019s ${sats(keys.length)} keys is known${known.length < keys.length ? ' \u2014 plug in the others once each and it is remembered, since it can never change' : ''}. ${hit.length === keys.length && keys.length ? `<b>All ${sats(keys.length)} are on firmware an advisory covers.</b> A vault of several keys usually means an attacker must beat more than one \u2014 but here every one of them has the same weakness, so that comfort is gone.` : hit.length ? `${sats(hit.length)} ${hit.length === 1 ? 'has' : 'have'} something against ${hit.length === 1 ? 'it' : 'them'} \u2014 see ${hit.length === 1 ? 'its row' : 'their rows'} above.` : known.length ? 'Nothing known stands against them.' : ''}`}</div>`;
+    <div class="${hit.length ? 'warn' : 'muted'}" style="font-size:13px;margin-top:8px">${!keys.length ? '' : `The firmware of ${sats(known.length)} of this vault\u2019s ${sats(keys.length)} keys is known${known.length < keys.length ? ' \u2014 plug in the others once each and it is remembered, since it can never change' : ''}. ${hit.length === keys.length && keys.length ? `<b>All ${sats(keys.length)} are on firmware an advisory covers.</b> A vault of several keys usually means an attacker must beat more than one \u2014 but here every one of them has the same weakness, so that comfort is gone.` : hit.length ? `${sats(hit.length)} ${hit.length === 1 ? 'has' : 'have'} something against ${hit.length === 1 ? 'it' : 'them'} \u2014 see ${hit.length === 1 ? 'its row' : 'their rows'} above.` : !known.length ? '' : canoN === known.length ? `This app holds no advisories for a CanoKey, so ${canoN === 1 ? 'its firmware is' : 'their firmware is'} shown but checked against nothing.` : 'Nothing known stands against them.' + (canoN ? ' This app holds no advisories for a CanoKey, so that firmware is shown but checked against nothing.' : '')}`}</div>`;
 }
 function renderKeysNow() {
   // keys of this vault say "plugged in" on their own rows; this line is only for what ELSE is in the ports
@@ -4888,7 +4988,7 @@ function renderKeysNow() {
   const devName = (r) => { const m = r.match(/YubiKey[^,()]*/i); const n = (m ? m[0] : r).replace(/\s+(OTP|FIDO|CCID|U2F)(\+\w+)*.*$/i, '').trim(); return /bio/i.test(r) ? 'YubiKey Bio' : /nitrokey|^8352 /i.test(r) ? 'Nitrokey' : /token2/i.test(r) ? 'Token2' : (n || 'A smart card'); };
   const unusable = otherDevices.map(d => `<div class="keyrow"><svg width="22" height="22"><use href="#ring"/></svg><div class="who"><div class="name">${esc(devName(d.reader))} <span class="muted" style="font-weight:400">\u00b7 plugged in, cannot be used here</span></div><div class="muted" style="font-size:13px">${esc(d.why.charAt(0).toUpperCase() + d.why.slice(1))}.${/bio/i.test(d.reader) ? ' A YubiKey Bio signs in to websites with a fingerprint; it does not hold the kind of key a vault needs. It is perfectly fine \u2014 just for something else.' : ''} It is not one of this vault\u2019s keys and nothing was done to it.</div></div><div class="state"><i></i>not usable</div></div>`).join('');
   $('#keys-other').innerHTML = unusable; $('#keys-other').hidden = !unusable;
-  const text = others.length ? 'Also in a port or reader: ' + others.map(c => `${modelName(c.form, c.nfc)} · serial ${c.serial}${c.pubkey ? '' : ' · no signing key yet'}`).join('; ') + '. Not one of this vault’s keys.'
+  const text = others.length ? 'Also in a port or reader: ' + others.map(c => `${modelName(c.form, c.nfc)} · serial ${serialText(c.serial, c.form)}${c.pubkey ? '' : ' · no signing key yet'}`).join('; ') + '. Not one of this vault’s keys.'
     : cardsErr && !/no (YubiKey|key) found/i.test(cardsErr) ? 'Card reader problem: ' + cardsErr : '';
   $('#keys-now').textContent = text; $('#keys-now').hidden = !text;
 }
@@ -4984,7 +5084,7 @@ function renderSetup() {
   const id = (i, name) => i === 0 ? ` id="${name}"` : '';
   box.innerHTML = `<div style="font-family:var(--display);font-weight:600;font-size:15px">Key ${setup.keys.length + 1} of ${setup.n}${rows.length > 1 ? `: ${rows.length} keys are here. Choose the one to add next` : ''}</div>`
     + rows.map((r, i) => { const c = r.c, date = r.ready ? new Date(r.ready.at * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' }) : '';
-      const head = `<span class="keyart">${keyArt(c.form || 3, !!c.nfc, 52)}</span><div class="enrol-body"><div style="font-family:var(--display);font-weight:600;font-size:15px">${esc(modelName(c.form, c.nfc))} · serial ${c.serial}${c.firmware ? ' · firmware ' + esc(c.firmware) : ''}</div>`;
+      const head = `<span class="keyart">${keyArt(c.form || 3, !!c.nfc, 52)}</span><div class="enrol-body"><div style="font-family:var(--display);font-weight:600;font-size:15px">${esc(modelName(c.form, c.nfc))} · serial ${serialText(c.serial, c.form)}${c.firmware ? ' · firmware ' + esc(c.firmware) : ''}</div>`;
       if (r.isNew) return `<div class="enrol" data-serial="${c.serial}">${head}
         <div class="muted" style="font-size:13px">${r.begun ? 'This key’s PINs were set here, but its setup was not finished: it has no signing key yet.' : 'This key is new: it has never been set up, and both its PINs are still the ones every key ships with.'} Setting it up here takes a few minutes and needs no other software.</div>
         <div class="row"><button class="btn primary enrol-init"${id(i, 'enrol-init')} type="button">${r.begun ? 'Finish setting this key up' : 'Set this key up'}</button></div></div></div>`;
@@ -5288,7 +5388,7 @@ function paintSealSlots() {
   const n = st.keys.length;
   st.keys.forEach((key, i) => {
     const slot = $(`[data-seal-slot="${i}"]`); if (!slot) return;
-    const here = cards.some(c => c.pubkey === key.pubkey);
+    const here = cards.some(c => c.pubkey === key.pubkey), mute = cards.some(c => c.pubkey === key.pubkey && c.secrets === false);
     // sealing takes two PINs: the key's own (it locks the share, so holding the key is not enough to read it) and the admin PIN (it writes the card)
     const form = (label, replace) => `<input type="password" autocomplete="off" placeholder="key PIN" data-seal-upin="${i}" aria-label="PIN of ${esc(key.name)}"><input type="password" autocomplete="off" placeholder="admin PIN" data-seal-pin="${i}" aria-label="Admin PIN of ${esc(key.name)}"><button class="btn" data-seal-go="${i}" data-replace="${replace ? 1 : ''}">${label}</button>`;
     slot.title = `share ${i + 1} of ${n}`;
@@ -5296,6 +5396,7 @@ function paintSealSlots() {
       : key.state === 'open' ? (here ? '<div class="state warnish" title="Anyone holding this key can read its share without a PIN"><i></i>sealed, not locked</div>' + form('Lock it with the PIN', false) : '<div class="state warnish"><i></i>sealed, not locked · plug it in</div>')
       : key.state === 'foreign' ? '<div class="state"><i></i>certificate slot in use · left alone</div>'
       : !here ? '<div class="state"><i></i>seal not confirmed · plug it in</div>'
+      : mute ? `<div class="state" title="${NO_SECRET}, and a share is only kept on a key that can lock it. The vault's other keys carry the seal."><i></i>cannot carry a share</div>`
       : key.state === 'other' ? form('Replace its share', true) : form('Seal this key', false);
   });
   $$('[data-seal-go]').forEach(b => b.onclick = async () => {
@@ -5320,11 +5421,13 @@ async function renderSeal(force) {
   let st; try { st = await invoke('seal_status', { name }); } catch (e) { $('#seal-note').textContent = String(e); return; }
   if (!vault || vault.name !== name) return;
   st.forVault = name; renderSeal.st = st;
-  const n = st.keys.length, k = st.threshold;
+  const n = st.keys.length, k = st.threshold, dumb = st.keys.filter(x => isCano(packedForm(x.pubkey))).length;
   $('#seal-note').textContent = st.sealed === n
     ? `Any ${k} of these ${n} keys sign, and any ${k} of them, with their PINs, rebuild this vault on a new computer with no sheet and no file.` + (st.open ? '' : ' Without the PINs the keys give nothing away.')
     : st.sealed ? `Any ${k} of these ${n} keys sign. ${st.sealed} of ${n} are confirmed sealed; recovery from the keys alone needs sealed keys, and you cannot choose which ones you will be left with, so plug in the rest.`
-    : `Any ${k} of these ${n} keys sign. Each can also carry a share of this vault's recovery record, locked by its PIN, so that any ${k} of them rebuild the vault on a new computer with nothing else. Sealing takes the key's PIN and its admin PIN once, and never touches its signing key.`;
+    : dumb === n ? `Any ${k} of these ${n} keys sign. ${n === 1 ? 'This key has' : 'These keys have'} nowhere to keep a secret behind a PIN, so this vault's recovery record cannot be sealed on ${n === 1 ? 'it' : 'them'}. Keep the recovery line and its sheet, under Backup: ${n === 1 ? 'that is' : 'they are'} how this vault is rebuilt on a new computer.`
+    : `Any ${k} of these ${n} keys sign. Each can also carry a share of this vault's recovery record, locked by its PIN, so that any ${k} of them rebuild the vault on a new computer with nothing else. Sealing takes the key's PIN and its admin PIN once, and never touches its signing key.`
+      + (dumb ? ` ${dumb} of them ${dumb === 1 ? 'has' : 'have'} nowhere to keep a secret behind a PIN and cannot carry a share${n - dumb < k ? `, which leaves fewer than the ${k} needed to rebuild from the keys alone: keep the recovery line and its sheet, under Backup` : ''}.` : '');
   if (st.open) $('#seal-note').textContent += ` ${st.open === 1 ? 'One key holds its share' : st.open + ' keys hold their shares'} from before shares were PIN-locked: whoever holds ${k} such keys can read what this vault holds without any PIN. Plug each in and lock it.`;
   if (st.earlier) $('#seal-note').textContent += ` These keys carry shares this computer does not know. Open ${k} of them under New vault › Restore › From the keys and it will offer to adopt them.`;
   if (keysBusy() && !force) return;   // a poll must not wipe a half-typed PIN
@@ -5343,7 +5446,7 @@ async function readSeals(force) {
   const lockedHere = cards.filter(c => r.found.some(f => f.serial === c.serial && f.entry.locked && !have(f)));
   const seen = [...new Set(sealFound.map(f => f.serial))];
   $('#seal-read-list').innerHTML =
-    lockedHere.map(c => `<div class="keyrow vk"><span class="keyart">${keyArt(c.form || 3, !!c.nfc, 52)}</span><div class="who"><div class="name">${esc(modelName(c.form, c.nfc))} · serial ${c.serial}</div><div class="muted" style="font-size:13px">Its share is locked. The key gives it up for its PIN, the same one it signs with.</div></div><div class="kseal"><input type="password" autocomplete="off" placeholder="key PIN" data-unlock-pin="${esc(c.reader)}" aria-label="PIN of key ${c.serial}"><button class="btn" data-unlock="${esc(c.reader)}">Unlock</button>${pinpadBtn(c)}</div></div>`).join('')
+    lockedHere.map(c => `<div class="keyrow vk"><span class="keyart">${keyArt(c.form || 3, !!c.nfc, 52)}</span><div class="who"><div class="name">${esc(modelName(c.form, c.nfc))} · serial ${serialText(c.serial, c.form)}</div><div class="muted" style="font-size:13px">Its share is locked. The key gives it up for its PIN, the same one it signs with.</div></div><div class="kseal"><input type="password" autocomplete="off" placeholder="key PIN" data-unlock-pin="${esc(c.reader)}" aria-label="PIN of key ${c.serial}"><button class="btn" data-unlock="${esc(c.reader)}">Unlock</button>${pinpadBtn(c)}</div></div>`).join('')
     + seen.map(sn => `<div class="keyrow"><svg width="22" height="22"><use href="#ring"/></svg><div class="who"><div class="name">Key ${sn}</div><div class="muted" style="font-size:13px">${sealFound.filter(f => f.serial === sn).length} share(s) open${cards.some(c => c.serial === sn) ? '' : ' · unplugged, remembered'}</div></div><div class="state ok"><i></i>open</div></div>`).join('')
     + (r.cards && !r.found.length ? `<div class="muted" style="font-size:13px">${r.foreign.length ? 'This key\'s certificate object holds something that is not a seal.' : 'The key plugged in now is not sealed. A vault sealed by this app writes a share to each key from the Keys screen.'}</div>` : '')
     + (!r.cards && !seen.length ? '<div class="muted" style="font-size:13px">No key plugged in.</div>' : '');
@@ -5732,10 +5835,10 @@ function paintBackupKeys() {
     const form = open[k.pubkey] ? `<div class="stack" data-backup-form="${esc(k.pubkey)}" style="gap:8px;max-width:560px">
         <div class="muted" style="font-size:13px">The words from the page are checked against this key before anything is written: they must make exactly this key. The other card must be set up (its own PINs) with its signing slot empty; it is written with the same key, so the vault does not change.</div>
         <div class="field seed-root bk-seed"><div class="row" style="justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px"><div class="label">The words, from the page</div><div class="pick tight seed-len">${[12, 15, 18, 21, 24].map(n => `<div class="opt${n === 24 ? ' on' : ''}" data-n="${n}">${n}</div>`).join('')}</div></div><div class="muted" style="font-size:13px">Only the word you are on is shown; the rest stay hidden. Type the first letters and pick, or paste the whole set into the first box.</div><div class="seed-grid"></div><div class="row seed-suggest" style="gap:var(--s2);flex-wrap:wrap;min-height:34px" aria-live="polite"></div><div class="seed-count" style="font-size:14px" aria-live="polite"></div></div>
-        <div class="grid2"><div class="field"><label class="cap">The other card</label><select class="bk-card">${spares.length ? spares.map(c => `<option value="${esc(c.reader)}">${esc(modelName(c.form, c.nfc))} \u00b7 serial ${c.serial}</option>`).join('') : '<option value="">plug in a set-up card with an empty slot</option>'}</select></div>
+        <div class="grid2"><div class="field"><label class="cap">The other card</label><select class="bk-card">${spares.length ? spares.map(c => `<option value="${esc(c.reader)}">${esc(modelName(c.form, c.nfc))} \u00b7 serial ${serialText(c.serial, c.form)}</option>`).join('') : '<option value="">plug in a set-up card with an empty slot</option>'}</select></div>
         <div class="field"><label class="cap">Its admin PIN</label><input type="password" class="bk-admin" autocomplete="off"></div></div>
         <div class="row"><button class="btn primary bk-go" type="button"${spares.length ? '' : ' disabled'}>Write the key to it</button><button class="btn bk-metal" type="button">Engrave the words on metal\u2026</button><button class="btn bk-cancel" type="button">Cancel</button></div><div class="muted bk-note" aria-live="polite"></div></div>` : '';
-    return `<div class="vs-backrow" data-backup="${esc(k.pubkey)}"><div><b>${esc(k.name)}</b> <span class="muted">\u00b7 ${esc(model)}${k.serial ? ' \u00b7 serial ' + k.serial : ''}</span></div>
+    return `<div class="vs-backrow" data-backup="${esc(k.pubkey)}"><div><b>${esc(k.name)}</b> <span class="muted">\u00b7 ${esc(model)}${k.serial ? ' \u00b7 serial ' + serialText(k.serial, packedForm(k.pubkey)) : ''}</span></div>
       <div class="muted" style="font-size:13px">${off ? 'Made <b>outside</b> its card at setup: its words are its backup, and can write it to a spare card or onto metal.' : 'Made <b>inside</b> its card: no copy exists. If the card is lost, the other keys replace it through a new vault.'}</div>
       ${off && !open[k.pubkey] ? `<div class="row"><button class="btn small bk-open" type="button">Write it to another card\u2026</button></div>` : ''}${form}</div>`;
   }).join('');
@@ -5748,7 +5851,7 @@ function paintBackupKeys() {
     if (!words.trim()) return toast('Type the words from the page'); if (!reader) return toast('Plug in the other card'); if (!admin) return toast('Enter the other card\u2019s admin PIN');
     b.disabled = true; note.textContent = 'Checking the words, then writing\u2026';
     try { const got = await invoke('card_import', { reader, adminPin: admin, words, expect: pub }); seedClear(); f.querySelector('.bk-admin').value = '';
-      const c = cards.find(c => c.reader === reader); paintBackupKeys.open = {}; paintBackupKeys(); toast(`The same key is now on ${c ? modelName(c.form, c.nfc) + ' serial ' + c.serial : 'that card'} too (${got.slice(0, 12)}\u2026). Keep it somewhere else.`, 9000); }
+      const c = cards.find(c => c.reader === reader); paintBackupKeys.open = {}; paintBackupKeys(); toast(`The same key is now on ${c ? modelName(c.form, c.nfc) + ' serial ' + serialText(c.serial, c.form) : 'that card'} too (${got.slice(0, 12)}\u2026). Keep it somewhere else.`, 9000); }
     catch (e) { note.textContent = String(e); b.disabled = false; }
   });
 }
@@ -5887,7 +5990,7 @@ async function lnCards() {
   const usable = c => !taken(c).startsWith('already') && ownerSlotFor(c);
   const spares = cs.filter(usable);
   const where = c => { const slot = ownerSlotFor(c); const reader = sp && c.pubkey === sp.reader_pubkey && String(c.serial) === sp.reader_card; return slot === 'sig' ? 'empty signature slot' : reader ? 'this wallet\u2019s reader; its authentication slot is free' : 'signature slot taken; its authentication slot is free'; };
-  sel.innerHTML = cs.length ? cs.map(c => `<option value="${esc(c.reader)}"${usable(c) ? '' : ' disabled'}>${esc(modelName(c.form, c.nfc))} \u00b7 serial ${c.serial} \u2014 ${usable(c) ? where(c) : taken(c)}</option>`).join('') : '<option value="">plug in a set-up key</option>';
+  sel.innerHTML = cs.length ? cs.map(c => `<option value="${esc(c.reader)}"${usable(c) ? '' : ' disabled'}>${esc(modelName(c.form, c.nfc))} \u00b7 serial ${serialText(c.serial, c.form)} \u2014 ${usable(c) ? where(c) : taken(c)}</option>`).join('') : '<option value="">plug in a set-up key</option>';
   sel.value = was && spares.some(c => c.reader === was) ? was : (spares[0] ? spares[0].reader : '');
   $('#vs-ln-write').disabled = !spares.length;
   const sig = cs.map(c => c.serial + ':' + !!c.pubkey + ':' + !!c.aut_pubkey).join(','); if (sig !== lnCards.sig) { lnCards.sig = sig; $('#vs-ln-write-note').textContent = cs.length && !spares.length ? 'No key plugged in has a free signing slot for this wallet\u2019s own key. It is never written over another key.' : ''; }

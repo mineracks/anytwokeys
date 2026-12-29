@@ -18,6 +18,7 @@ Each YubiKey 5 (firmware 5.2.3+) generates a secp256k1 key in its OpenPGP signat
 - `src-tauri/src/seal.rs`, `docs/SEAL.md` — the seal: a Shamir share of the vault kept on each key, behind its PIN
 - `src-tauri/src/labels.rs`, `src-tauri/src/sync.rs` — labels and profile backed up encrypted on a VSS host (LDK Versioned Storage Service, default `vss.mineracks.com`). The key is HKDF over the vault's seal shares, so any k keys with their PINs bring the labels back with the vault and the host holds ciphertext it cannot open or tie to an address. Profile: [vss.mineracks.com/labels](https://vss.mineracks.com/labels)
 - `src-tauri/src/nkfw.rs` — Nitrokey 3 firmware updates, in the app
+- `src-tauri/src/canokey.rs` — what a CanoKey answers differently (measured on a Canary, firmware 3.1.2)
 - `src/` — the UI (plain HTML and JS, no framework); `src-tauri/gen/` — the Xcode and Android projects, kept because they carry hand-made changes
 - `docs/` — formats and design notes; `test/` — browser-driven UI checks (Playwright) and the PDF check; `tools/` — the seal recovery tool and test-vector fixtures
 

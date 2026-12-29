@@ -16,6 +16,10 @@ pub const FORM_NITROKEY3: u8 = 14;
 pub const FORM_TOKEN2: u8 = 11;
 pub const FORM_TOKEN2_CARD: u8 = 12;
 pub const FORM_TOKEN2_KEY: u8 = 13;
+/// A CanoKey: the Canary (USB-C, the model on sale) and any other (the Pigeon, USB-A). Which one is said by its admin
+/// applet (canokey.rs), never by the reader's name.
+pub const FORM_CANOKEY: u8 = 9;
+pub const FORM_CANOKEY_CANARY: u8 = 10;
 /// Whether a device of this shape has something to touch. `None` is a Token2 of unknown shape (over NFC).
 pub fn has_button(form: u8) -> Option<bool> {
     match form & 0x0F { FORM_TOKEN2_CARD => Some(false), FORM_TOKEN2 => None, _ => Some(true) }
@@ -23,18 +27,18 @@ pub fn has_button(form: u8) -> Option<bool> {
 
 /// Who made the key, from the manufacturer bytes of the OpenPGP AID (the FSFE registry) — never from the reader's name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Maker { Yubico, Nitrokey, Token2, Other(u16) }
+pub enum Maker { Yubico, Nitrokey, Token2, CanoKey, Other(u16) }
 impl Maker {
     /// AID: D2760001 2401 | OpenPGP spec version (2) | manufacturer (2) | serial (4) | RFU (2).
     pub fn of(aid: &[u8]) -> Maker {
-        match aid.get(8..10) { Some([0x00, 0x06]) => Maker::Yubico, Some([0x00, 0x0F]) => Maker::Nitrokey, Some([0x00, 0x11]) => Maker::Token2, Some(&[a, b]) => Maker::Other(((a as u16) << 8) | b as u16), _ => Maker::Other(0) }
+        match aid.get(8..10) { Some([0x00, 0x06]) => Maker::Yubico, Some([0x00, 0x0F]) => Maker::Nitrokey, Some([0x00, 0x11]) => Maker::Token2, Some([0xF1, 0xD0]) => Maker::CanoKey, Some(&[a, b]) => Maker::Other(((a as u16) << 8) | b as u16), _ => Maker::Other(0) }
     }
-    pub fn name(self) -> &'static str { match self { Maker::Yubico => "yubico", Maker::Nitrokey => "nitrokey", Maker::Token2 => "token2", Maker::Other(_) => "other" } }
+    pub fn name(self) -> &'static str { match self { Maker::Yubico => "yubico", Maker::Nitrokey => "nitrokey", Maker::Token2 => "token2", Maker::CanoKey => "canokey", Maker::Other(_) => "other" } }
     /// The device id the screens use (devices.js); an unknown maker's OpenPGP card is shown as a plain card. A Token2
     /// is drawn as the card when it sits in somebody else's reader, as the key otherwise (NFC included: the key is
     /// the likelier thing held to a phone, and the walk asks before anything depends on it).
     pub fn device(self, form: u8) -> &'static str {
-        match self { Maker::Yubico => "yubikey", Maker::Nitrokey => "nitrokey3", Maker::Token2 => if form & 0x0F == FORM_TOKEN2_CARD { "token2card" } else { "token2key" }, Maker::Other(_) => "card" }
+        match self { Maker::Yubico => "yubikey", Maker::Nitrokey => "nitrokey3", Maker::Token2 => if form & 0x0F == FORM_TOKEN2_CARD { "token2card" } else { "token2key" }, Maker::CanoKey => "canokey", Maker::Other(_) => "card" }
     }
     /// The serial in the AID. Yubico writes the DECIMAL serial as hex digits (BCD: 27446043 → 0x27446043); a Nitrokey 3
     /// writes a number (the first four bytes of its UUID), and so, by the specification, does everyone else.
@@ -43,7 +47,7 @@ impl Maker {
         let bin = u32::from_be_bytes([b[0], b[1], b[2], b[3]]);
         match self { Maker::Yubico => u32::from_str_radix(&hex::encode(b), 10).unwrap_or(bin), _ => bin }
     }
-    pub fn form(self) -> u8 { match self { Maker::Nitrokey => FORM_NITROKEY3, Maker::Token2 => FORM_TOKEN2, _ => 0 } }
+    pub fn form(self) -> u8 { match self { Maker::Nitrokey => FORM_NITROKEY3, Maker::Token2 => FORM_TOKEN2, Maker::CanoKey => FORM_CANOKEY, _ => 0 } }
     /// The shape, given where the card was found. A Token2 key is its own reader and the reader is named after it on
     /// every desktop ("TOKEN2 FIDO2 Security Key(0024)" on macOS, measured); a Token2 card answers from somebody else's
     /// reader (a cyberJack, an ACR122U). Over NFC (`reader` = "NFC") there is no telling, and FORM_TOKEN2 says so.
@@ -59,6 +63,10 @@ impl Maker {
     /// The longest certificate (7F21) the card really stores. A Nitrokey 3 advertises 4096 in C0 and answers 6500 to
     /// anything past 3240 bytes (found by bisection, firmware 1.9.0); the write is refused whole, nothing is half-kept.
     pub fn cert_room(self, advertised: usize) -> usize { match self { Maker::Nitrokey => advertised.min(3240), _ => advertised } }
+    /// Whether the key has somewhere to keep a secret behind its PIN: the OpenPGP private object 0103, where the
+    /// secret that locks a seal share and opens the app lives. A CanoKey has no private objects at all (0103 answers
+    /// 6A88; measured 2026-12-01, firmware 3.1.2), so it signs like any key but cannot do those two things.
+    pub fn keeps_secret(self) -> bool { self != Maker::CanoKey }
 }
 const ORDER: [u8; 32] = [
     0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFE,
@@ -90,6 +98,8 @@ pub enum CardError {
     Unverified,
     #[error("this key's private data object (0103) holds something that is not ours; it was left alone")]
     PrivateInUse,
+    #[error("this key has nowhere to keep a secret behind its PIN (its maker left the private data objects out), so it cannot lock a share of a seal or open this app. It signs like any other key")]
+    NoPrivate,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -99,14 +109,15 @@ pub struct CardInfo {
     pub version: String,
     pub pubkey: Option<String>,   // compressed secp256k1, hex — None if the SIG slot is empty or not secp256k1
     pub touch: String,            // OFF | ON | FIXED | ?
-    pub form: u8,                 // YubiKey form factor: 1 USB-A · 2 USB-A Nano · 3 USB-C · 4 USB-C Nano · 5 USB-C/Lightning · 14 Nitrokey 3 · 0 unknown
+    pub form: u8,                 // YubiKey form factor: 1 USB-A · 2 USB-A Nano · 3 USB-C · 4 USB-C Nano · 5 USB-C/Lightning · 9 CanoKey · 10 CanoKey Canary · 11–13 Token2 · 14 Nitrokey 3 · 0 unknown
     pub nfc: bool,                // the key has an NFC antenna (management config tag 0x0D; a Nitrokey does not say)
     pub firmware: String,         // e.g. 5.4.3 from Yubico's management applet, 1.9.1 from a Nitrokey's admin app over HID; empty if it would not say
-    pub maker: String,            // yubico · nitrokey · token2 · other — from the AID, never the reader's name
-    pub device: String,           // the devices.js id: yubikey · nitrokey3 · token2key · token2card · card
+    pub maker: String,            // yubico · nitrokey · token2 · canokey · other — from the AID, never the reader's name
+    pub device: String,           // the devices.js id: yubikey · nitrokey3 · token2key · token2card · canokey · card
     pub pinpad: bool,             // the reader can take the PIN on its own keypad (a class-3 reader; the PIN never reaches this computer)
     pub aut_pubkey: Option<String>, // the same for the AUTHENTICATION slot, the second place a secp256k1 key can sign from
     pub aut_touch: String,
+    pub secrets: bool,            // it can keep the secret that locks a seal share and opens the app (Maker::keeps_secret)
 }
 impl CardInfo {
     pub fn key(&self, slot: Slot) -> Option<&str> { match slot { Slot::Sig => self.pubkey.as_deref(), Slot::Aut => self.aut_pubkey.as_deref() } }
@@ -328,6 +339,12 @@ pub(crate) fn readers() -> Result<Vec<String>, CardError> { transport::readers()
 /// Only a Yubico key has that applet: a Nitrokey 3 answers 6A82 to it (measured) and is drawn as its own shape.
 fn hardware(card: &dyn Wire, maker: Maker, serial: u32, reader: &str) -> (u8, bool, String) {
     if maker == Maker::Nitrokey { return (maker.form(), false, crate::nkfw::firmware_cached(serial).unwrap_or_default()); }
+    if maker == Maker::CanoKey {
+        // its own admin applet says the model, the firmware and whether OpenPGP answers over NFC, with no PIN (canokey.rs)
+        let a = crate::canokey::admin(card);
+        let _ = select(card);
+        return match a { Some(a) => (crate::canokey::form_of(&a.variant), a.nfc, a.firmware), None => (maker.form(), false, String::new()) };
+    }
     if maker != Maker::Yubico { return (maker.form_for(reader), maker.nfc(), String::new()); }
     const AID_MGMT: &[u8] = &[0xA0, 0x00, 0x00, 0x05, 0x27, 0x47, 0x11, 0x17];
     let cfg = apdu(card, 0x00, 0xA4, 0x04, 0x00, AID_MGMT).and_then(|_| apdu(card, 0x00, 0x1D, 0x00, 0x00, &[])).ok();
@@ -362,7 +379,7 @@ fn list_once() -> Result<Vec<CardInfo>, CardError> {
         let (touch, aut_touch) = (touch_word(&card, Slot::Sig), touch_word(&card, Slot::Aut));
         let (form, nfc, firmware) = hardware(&card, maker, serial, &reader);
         let pinpad = card.pinpad();
-        out.push(CardInfo { reader, serial, version, pubkey, touch, form, nfc, firmware, maker: maker.name().into(), device: maker.device(form).into(), pinpad, aut_pubkey, aut_touch });
+        out.push(CardInfo { reader, serial, version, pubkey, touch, form, nfc, firmware, maker: maker.name().into(), device: maker.device(form).into(), pinpad, aut_pubkey, aut_touch, secrets: maker.keeps_secret() });
     }
     if out.is_empty() {
         return Err(CardError::NotFound);
@@ -375,9 +392,24 @@ fn list_once() -> Result<Vec<CardInfo>, CardError> {
 /// either, and the walk ASKS (`asked`); with no answer the safe side is taken: no touch policy is written, which
 /// leaves a key weaker but never leaves a card dead.
 fn touch_word(card: &dyn Wire, slot: Slot) -> String {
-    apdu(card, 0x00, 0xCA, 0x00, slot.uif(), &[]).ok().and_then(|v| v.first().copied())
+    uif(card, slot).ok().flatten()
         .map(|u| match u { 0 => "OFF", 1 => "ON", 2 => "FIXED", 3 => "CACHED", 4 => "CACHED_FIXED", _ => "?" }.to_string())
         .unwrap_or_else(|| "?".into())
+}
+/// The slot's touch policy byte. Asked for on its own, as every other maker answers it; a CanoKey says 6A88 to that
+/// (measured 2026-12-01, firmware 3.1.2) and gives the policy only inside its application data (6E → 73 → D6 / D8).
+pub(crate) fn uif(card: &dyn Wire, slot: Slot) -> Result<Option<u8>, CardError> {
+    match apdu(card, 0x00, 0xCA, 0x00, slot.uif(), &[]) {
+        Ok(v) => Ok(v.first().copied()),
+        Err(CardError::Sw { sw: 0x6A88, .. }) => { let ad = app_data(card)?; Ok(find(&ad, 0x73).and_then(|d| find(d, slot.uif() as u16)).and_then(|v| v.first().copied())) }
+        Err(e) => Err(e),
+    }
+}
+/// A CanoKey's "touch cache time" (its own object 0102, seconds): for that long after one touch, further signatures
+/// ask for none — under the permanent policy too. 00 at the factory. `None` for every other maker, who has no such thing.
+pub(crate) fn touch_cache(card: &dyn Wire, maker: Maker) -> Option<u8> {
+    if maker != Maker::CanoKey { return None; }
+    Some(apdu(card, 0x00, 0xCA, 0x01, 0x02, &[]).ok().and_then(|v| v.first().copied()).unwrap_or(0xFF))
 }
 fn wants_touch(card: &dyn Wire, reader: &str, asked: Option<bool>) -> Result<bool, CardError> {
     let ad = app_data(card)?;
@@ -388,17 +420,21 @@ fn wants_touch(card: &dyn Wire, reader: &str, asked: Option<bool>) -> Result<boo
 fn fix_touch(card: &dyn Wire, slot: Slot) -> Result<bool, CardError> {
     // A slot whose policy is already FIXED (a key was set up here before and later removed) refuses every write to
     // the policy, the same value included: read first, write only when it is not yet fixed.
-    if apdu(card, 0x00, 0xCA, 0x00, slot.uif(), &[])?.first() == Some(&2) { return Ok(true); }
-    apdu(card, 0x00, 0xDA, 0x00, slot.uif(), &[0x02, 0x20])?;
-    Ok(apdu(card, 0x00, 0xCA, 0x00, slot.uif(), &[])?.first() == Some(&2))
+    // A CanoKey remembers a touch for as long as its cache time says: one touch per signature means that time is 00.
+    let maker = maker_of(&app_data(card)?);
+    if touch_cache(card, maker).unwrap_or(0) != 0 { apdu(card, 0x00, 0xDA, 0x01, 0x02, &[0x00])?; }
+    if uif(card, slot)? != Some(2) { apdu(card, 0x00, 0xDA, 0x00, slot.uif(), &[0x02, 0x20])?; }
+    Ok(uif(card, slot)? == Some(2) && touch_cache(card, maker).unwrap_or(0) == 0)
 }
 /// What the touch policy must read at signing time for the key to be the one that was set up here: FIXED on a
 /// device with a button, OFF on a card, and either for a Token2 over NFC (its shape is not known from there).
 pub(crate) fn touch_as_set_up(card: &dyn Wire, reader: &str, slot: Slot) -> Result<(), CardError> {
     let ad = app_data(card)?;
-    let form = maker_of(&ad).form_for(reader);
-    let uif = apdu(card, 0x00, 0xCA, 0x00, slot.uif(), &[])?.first().copied().unwrap_or(0xFF);
-    let ok = match has_button(form) { Some(true) => uif == 2, Some(false) => uif == 0, None => uif == 0 || uif == 2 };
+    let maker = maker_of(&ad);
+    let form = maker.form_for(reader);
+    let uif = uif(card, slot)?.unwrap_or(0xFF);
+    // "one touch for every signature" on a CanoKey is the permanent policy AND no remembered touch
+    let ok = match has_button(form) { Some(true) => uif == 2 && touch_cache(card, maker).unwrap_or(0) == 0, Some(false) => uif == 0, None => uif == 0 || uif == 2 };
     if ok { Ok(()) } else { Err(CardError::Unverified) }
 }
 
@@ -527,6 +563,7 @@ pub(crate) fn sign_on_card(card: &dyn Wire, pin: &str, digest: &[u8;32], slot: S
             // A Nitrokey 3 answers 6982 when the touch does not come (about 15 s; its source says 6600 is "not
             // available" to it). The PIN was verified a moment ago on this very connection, so here 6982 is the touch.
             Err(CardError::Sw { sw: 0x6982, .. }) => continue,
+            // (A Token2 and a CanoKey say 6600, which `apdu` reads as NoTouch: after 15 s and 30 s, both measured.)
             // A YubiKey closes its 15 s touch window with 6985 "conditions of use not satisfied" (seen 2026-10-19 on a
             // 5C Nano whose tap landed before the key was waiting). Same meaning, same answer: the next window.
             Err(CardError::Sw { sw: 0x6985, .. }) => continue,
@@ -672,7 +709,9 @@ fn seal_key_verified(card: &dyn Wire, create: bool) -> Result<Option<[u8; 32]>, 
         if v.len() != 36 || &v[..4] != crate::seal::KEY_MAGIC { return Err(CardError::PrivateInUse); }
         let mut k = [0u8; 32]; k.copy_from_slice(&v[4..]); Ok(Some(k))
     };
-    if let Some(k) = parse(&apdu(&card, 0x00, 0xCA, 0x01, 0x03, &[])?)? { return Ok(Some(k)); }
+    // a key with no private objects says 6A88 here even with its PIN verified (a CanoKey; an empty object answers 9000)
+    let held = match apdu(&card, 0x00, 0xCA, 0x01, 0x03, &[]) { Err(CardError::Sw { sw: 0x6A88, .. }) => return Err(CardError::NoPrivate), r => r? };
+    if let Some(k) = parse(&held)? { return Ok(Some(k)); }
     if !create { return Ok(None); }
     use bitcoin::secp256k1::rand::RngCore;
     let mut k = [0u8; 32];
@@ -725,6 +764,12 @@ mod tests {
         let nk2 = aid([0x00, 0x0F], [0x12, 0x34, 0x56, 0x78]);
         assert_eq!(Maker::of(&nk2).serial(&nk2), 0x12345678);
         assert_eq!(Maker::of(&[0u8; 8]), Maker::Other(0));
+        // a CanoKey Canary (maker F1D0, measured 2026-12-01): a plain number for a serial, its model from its admin applet
+        let ck = aid([0xF1, 0xD0], [0x00, 0x98, 0x9B, 0x0C]);
+        assert_eq!(Maker::of(&ck), Maker::CanoKey); assert_eq!(Maker::of(&ck).serial(&ck), 0x00989B0C); assert_eq!(Maker::of(&ck).name(), "canokey");
+        assert_eq!(Maker::CanoKey.device(FORM_CANOKEY_CANARY), "canokey"); assert_eq!(Maker::CanoKey.form_for("canokeys.org CanoKey Canary"), FORM_CANOKEY);
+        assert_eq!(has_button(FORM_CANOKEY), Some(true)); assert_eq!(has_button(FORM_CANOKEY_CANARY), Some(true));
+        assert!(!Maker::CanoKey.keeps_secret()); assert!(Maker::Yubico.keeps_secret() && Maker::Nitrokey.keeps_secret() && Maker::Token2.keeps_secret() && Maker::Other(7).keeps_secret());
         assert_eq!(Maker::Nitrokey.cert_room(4096), 3240); assert_eq!(Maker::Nitrokey.cert_room(2000), 2000); assert_eq!(Maker::Yubico.cert_room(2048), 2048);
     }
 
@@ -914,6 +959,60 @@ mod tests {
         let (facts, ours) = crate::keyinit::pgp_facts(&card).unwrap();
         println!("after reset: {:?}", crate::keyinit::judge(&facts, ours.is_some()));
         assert_eq!(crate::keyinit::judge(&facts, ours.is_some()).0, "fresh", "not fresh after the reset: {facts:?}");
+    }
+
+    /// A factory-fresh CanoKey, through the app's own paths and back to the factory:
+    /// `A2K_CANOKEY_FACTORY_TEST=1 cargo test hardware_canokey_factory_roundtrip -- --ignored --nocapture`
+    /// It refuses any device that is not a CanoKey, or not fresh. In order: the survey calls it fresh and reads its
+    /// model, firmware and NFC from the admin applet · `generate_empty` makes the key and fixes touch (read from the
+    /// application data, the only place this maker answers it) · the list shows it as set up · the seal secret is
+    /// refused as NoPrivate, with the key PIN given · 600 bytes go into the certificate object and come back · with
+    /// `A2K_CANOKEY_TOUCH=1`, ONE signature through `sign_digest_checked`, which needs ONE touch · reset · fresh again.
+    /// The reset runs whatever the signature answered, so a touch that never comes leaves no key behind.
+    #[test]
+    #[ignore]
+    fn hardware_canokey_factory_roundtrip() {
+        use bitcoin::secp256k1::{ecdsa::Signature, Message, PublicKey, Secp256k1};
+        if std::env::var("A2K_CANOKEY_FACTORY_TEST").as_deref() != Ok("1") { eprintln!("set A2K_CANOKEY_FACTORY_TEST=1 to run this against a factory-fresh CanoKey"); return; }
+        let found = crate::keyinit::survey().unwrap().into_iter().find(|s| s.maker == "canokey").expect("a CanoKey answering OpenPGP");
+        println!("survey: {} serial {:08X} firmware {:?} form {} nfc {} state {} {:?}", found.device, found.serial, found.firmware, found.form, found.nfc, found.state, found.why);
+        assert_eq!(found.state, "fresh", "not a factory-fresh CanoKey: {:?}", found.why);
+        assert!(!found.firmware.is_empty() && !found.secrets);
+        let (reader, serial) = (found.reader.clone(), found.serial);
+        let t = std::time::Instant::now();
+        let made = generate_empty(&reader, "12345678", serial, None).expect("a key made in the empty slot, touch fixed");
+        println!("generate_empty: {made} in {:?}", t.elapsed());
+        let info = list().unwrap().into_iter().find(|c| c.serial == serial && c.maker == "canokey").expect("listed");
+        println!("listed: device {} form {} nfc {} firmware {} touch {} secrets {}", info.device, info.form, info.nfc, info.firmware, info.touch, info.secrets);
+        assert_eq!(info.pubkey.as_deref(), Some(made.as_str())); assert_eq!(info.touch, "FIXED"); assert_eq!(info.device, "canokey"); assert!(!info.secrets);
+        let secret = seal_key(&reader, "123456", true);
+        println!("seal secret: {:?}", secret.as_ref().map(|k| k.is_some()).map_err(|e| e.to_string()));
+        assert!(matches!(secret, Err(CardError::NoPrivate)), "a CanoKey has no private object to keep the secret in");
+        let blob: Vec<u8> = (0..600u32).map(|i| (i * 7 + 3) as u8).collect();
+        write_sealed(&reader, "12345678", &[], &blob).expect("600 bytes into the certificate object, chained");
+        let back = read_sealed().unwrap().into_iter().find(|s| s.serial == serial).unwrap();
+        println!("certificate object: {} bytes back, room {}", back.container.len(), back.room);
+        assert_eq!(back.container, blob); assert_eq!(back.room, 1152);
+        // the touched signature is asked last and is never allowed to strand the key: whatever it answers, the reset runs
+        let pk: [u8; 33] = hex::decode(&made).unwrap().try_into().unwrap();
+        let z = [7u8; 32];
+        let signed = if std::env::var("A2K_CANOKEY_TOUCH").as_deref() == Ok("1") {
+            println!("TOUCH THE CANOKEY NOW — its light is blinking (it waits 30 s, and is asked up to four times)…");
+            let t = std::time::Instant::now();
+            let r = sign_digest_checked(&reader, "123456", &z, &pk, Slot::Sig);
+            println!("signature: {:?} after {:?}", r.as_ref().map(|_| ()).map_err(|e| e.to_string()), t.elapsed());
+            Some(r)
+        } else { println!("A2K_CANOKEY_TOUCH=1 not set: the touched signature is skipped"); None };
+        reset_openpgp(&reader, "12345678", serial).expect("factory reset");
+        let after = crate::keyinit::survey().unwrap().into_iter().find(|s| s.serial == serial && s.maker == "canokey").expect("still there");
+        println!("after reset: {} {:?}", after.state, after.why);
+        assert_eq!(after.state, "fresh");
+        if let Some(r) = signed {
+            let (r, s) = r.expect("a touched signature");
+            let mut c = [0u8; 64]; c[..32].copy_from_slice(&r); c[32..].copy_from_slice(&s);
+            Secp256k1::verification_only().verify_ecdsa(&Message::from_digest(z), &Signature::from_compact(&c).unwrap(), &PublicKey::from_slice(&pk).unwrap()).unwrap();
+            println!("touched signature verified");
+        }
     }
 
     /// Does a Token2 key ENFORCE its touch policy for a signature? Fresh key → secp256k1 key → UIF ON → three
