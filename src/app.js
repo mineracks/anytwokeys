@@ -2629,9 +2629,13 @@ async function renderSummary(box, names, opts = {}) {
   // running balance of a node that holds nothing shows the rounding as a holding
   const exactRows = (n) => { const ev = store.vaults.find(v => v.name === n)?.node?.events; const by = ev ? Object.fromEntries(ev.map(e => [e.id, e])) : null;
     return Object.values(txFacts[n]?.rows || {}).map(r => { const e = by && by[r.txid]; return e && e.msat && r.net !== null ? { ...r, net: e.msat / 1000 } : r; }); };
-  const ledgerInputs = linkedNames(names).map(n => ({name:n, network:store.vaults.find(v=>v.name===n)?.network, asset: assetOf(store.vaults.find(v=>v.name===n)), rows:exactRows(n), now:txFacts[n]?.now, links:txFacts[n]?.links}));
+  // a vault that could not be read is NOT COUNTED, and that must hold for the ledger too: what was kept from an
+  // earlier read of it stays out of scope, or its rows are summed while its asset is missing from the mix above —
+  // and another asset's units (a USDt vault whose Liquid server is away) are then shown as sats
+  const counted = names.filter(n => !locked.some(l => l.name === n));
+  const ledgerInputs = linkedNames(counted).map(n => ({name:n, network:store.vaults.find(v=>v.name===n)?.network, asset: assetOf(store.vaults.find(v=>v.name===n)), rows:exactRows(n), now:txFacts[n]?.now, links:txFacts[n]?.links}));
   const t2 = performance.now();
-  const L = buildLedger(ledgerInputs, method, {}, names);
+  const L = buildLedger(ledgerInputs, method, {}, counted);
   perf('overview ledger', t2, L.timeline.length);
   const t3 = performance.now();
   const rangeKey = sumPref('range', 'all'), R = SUM_RANGES.find(r => r[0] === rangeKey) || SUM_RANGES[3];
