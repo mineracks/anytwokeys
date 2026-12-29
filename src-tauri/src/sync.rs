@@ -340,12 +340,17 @@ pub struct State {
     #[serde(default)] pub retiring: Option<String>,
     /// files this device holds that the host does not have all of yet
     #[serde(default)] pub files_waiting: usize,
+    /// The file this record was read from; never written down. It is only ever saved back there: a sync that began
+    /// in one profile and ends after another was opened must not leave its key and its last-synced copy in the other.
+    #[serde(skip)] pub from: Option<std::path::PathBuf>,
 }
 fn state_path() -> std::path::PathBuf { crate::lockbox::dir().join("sync.enc") }
 pub fn state() -> Result<Option<State>, String> {
-    match crate::lockbox::read_sealed(&state_path(), "sync")? { None => Ok(None), Some(b) => serde_json::from_slice(&b).map(Some).map_err(|e| format!("this device's sync record is damaged: {e}")) }
+    let p = state_path();
+    match crate::lockbox::read_sealed(&p, "sync")? { None => Ok(None), Some(b) => serde_json::from_slice::<State>(&b).map(|mut s| { s.from = Some(p); Some(s) }).map_err(|e| format!("this device's sync record is damaged: {e}")) }
 }
-pub fn save_state(s: &State) -> Result<(), String> { crate::lockbox::write_sealed(&state_path(), "sync", &serde_json::to_vec(s).map_err(|e| e.to_string())?) }
+pub const SWITCHED: &str = "another profile was opened while this one was syncing; nothing more was sent, taken or written";
+pub fn save_state(s: &State) -> Result<(), String> { if let Some(from) = &s.from { if *from != state_path() { return Err(SWITCHED.into()); } } crate::lockbox::write_sealed(&state_path(), "sync", &serde_json::to_vec(s).map_err(|e| e.to_string())?) }
 pub fn forget_state() -> Result<(), String> { match std::fs::remove_file(state_path()) { Ok(()) => Ok(()), Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()), Err(e) => Err(e.to_string()) } }
 impl State {
     pub fn root(&self) -> Result<[u8; 32], String> { hex::decode(&self.root).ok().and_then(|b| b.try_into().ok()).ok_or_else(|| "this device's sync key is damaged".to_string()) }

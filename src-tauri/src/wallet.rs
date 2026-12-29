@@ -161,6 +161,10 @@ pub struct Seen { pub txs: std::collections::HashMap<String, i32>, pub coins: st
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Store {
+    /// The file this store was read from. Never written down. A store is only ever saved back to the profile it
+    /// came from: work that began in one profile and finishes after another was opened (a sync, a scan) must fail
+    /// rather than write one profile's vaults over another's. `None`: a store that was built, not read.
+    #[serde(skip)] pub from: Option<std::path::PathBuf>,
     /// The person’s answers about transfers; derived matches belong in the encrypted cache.
     #[serde(default)] pub transfer_answers: std::collections::BTreeMap<String, crate::transfers::Answer>,
     pub vaults: Vec<Vault>,
@@ -225,7 +229,7 @@ pub fn load() -> Result<Store, String> {
         match std::fs::metadata(&enc) {
             // the file as it was last parsed is the file: opening and parsing a few megabytes for every command, forty
             // times over when the overview loads every vault at once, was most of what a sync cost
-            Ok(m) => { if let Some(s) = parsed(&enc, &m, &key) { return Ok(s); } }
+            Ok(m) => { if let Some(mut s) = parsed(&enc, &m, &key) { s.from = Some(p.clone()); return Ok(s); } }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(format!("the app's own file could not be read ({}): {e}", enc.display())),
         }
@@ -235,6 +239,7 @@ pub fn load() -> Result<Store, String> {
                 let mut s: Store = parse_store(&plain).map_err(|e| format!("the app's own file is damaged and was left alone: {e}"))?;
                 if s.settings.network.is_empty() { s.settings.network = "signet".into(); }
                 if let Ok(m) = std::fs::metadata(&enc) { keep_parsed(&enc, &m, &key, &s); }
+                s.from = Some(p.clone());
                 return Ok(s);
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
@@ -252,6 +257,7 @@ pub fn load() -> Result<Store, String> {
     } };
     let mut s: Store = match bytes { None => Store::default(), Some(b) => parse_store(&b).map_err(|e| format!("the app's own file is damaged and was left alone: {e}"))? };
     if s.settings.network.is_empty() { s.settings.network = "signet".into(); }
+    s.from = Some(p);
     Ok(s)
 }
 pub fn parse_store(bytes: &[u8]) -> Result<Store, String> { serde_json::from_slice(bytes).map_err(|e| e.to_string()) }
@@ -287,6 +293,7 @@ pub fn update<F: FnOnce(&mut Store)>(f: F) -> Result<Store, String> {
 pub fn save(s: &Store) -> Result<(), String> {
     crate::sync::DIRTY.store(true, std::sync::atomic::Ordering::Relaxed);   // something may have changed that other devices should hear of
     let p = store_path();
+    if let Some(from) = &s.from { if *from != p { return Err("another profile was opened while this was being worked on; nothing was written, so that neither profile's vaults are put over the other's".into()); } }
     let text = serde_json::to_string_pretty(s).map_err(|e| e.to_string())?;
     if crate::lockbox::sealed_mode() {
         let finished = crate::lockbox::slots()?.map(|s| s.migrated).unwrap_or(false);

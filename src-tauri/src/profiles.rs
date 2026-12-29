@@ -137,10 +137,13 @@ pub fn index() -> Result<Index, String> {
 }
 pub fn save_index(ix: &Index) -> Result<(), String> {
     let p = index_path();
-    let tmp = p.with_extension("json.tmp");
+    // a name of its own for every write: two writers at once (a profile opening while a synced one's name or picture
+    // is refreshed) used to share one temporary file, and the second rename found it gone
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let tmp = p.with_extension(format!("json.{}.{}.tmp", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
     std::fs::write(&tmp, serde_json::to_vec_pretty(ix).map_err(|e| e.to_string())?).map_err(|e| format!("{}: {e}", tmp.display()))?;
     #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600)); }
-    std::fs::rename(&tmp, &p).map_err(|e| format!("{}: {e}", p.display()))
+    std::fs::rename(&tmp, &p).map_err(|e| { let _ = std::fs::remove_file(&tmp); format!("{}: {e}", p.display()) })
 }
 pub fn has_index() -> bool { index_path().exists() }
 
@@ -180,12 +183,15 @@ pub fn migrate_legacy(now: u64) -> Result<Moved, String> {
 pub fn open(id: &str, now: u64) -> Result<Profile, String> {
     let mut ix = index()?;
     let p = ix.profiles.iter_mut().find(|p| p.id == id).ok_or("no such profile")?;
-    crate::lockbox::lock();
     p.last_opened = now;
     let prof = p.clone();
+    // everything that can fail comes BEFORE the switch: an open that reports an error must leave the profile that
+    // was open still open, or the window (which only starts afresh on success) goes on showing one profile while
+    // every command answers from another
     std::fs::create_dir_all(dir_for(id)).map_err(|e| e.to_string())?;
-    cur_set(Some(prof.clone()));
     save_index(&ix)?;
+    crate::lockbox::lock();
+    cur_set(Some(prof.clone()));
     Ok(prof)
 }
 /// Back to the picker: lock, and no folder is current.

@@ -266,12 +266,19 @@ async fn sync_once() -> R<sync::Outcome> {
     // the profile's own name and picture live outside the store (the picker shows them before anything is opened);
     // they ride along as one more field, and are put back where they live when a merge changes them
     let face = || profiles::current().map(|p| serde_json::json!({ "name": p.name, "picture": p.picture })).unwrap_or(serde_json::Value::Null);
+    // A round talks to the host for seconds, and the person can open another profile meanwhile. Every read and
+    // write below is of "the profile that is open", so each is refused once that is no longer the one this round
+    // began in: otherwise one profile's vaults are read as the other's, sent as the other's, or merged over them.
+    let who = profiles::current().map(|p| p.id);
+    let same = || if profiles::current().map(|p| p.id) == who { Ok(()) } else { Err(sync::SWITCHED.to_string()) };
     let out = sync::run(&mut st, now(),
-        || { let mut j = serde_json::to_value(wallet::load()?).map_err(|e| e.to_string())?; j["profile"] = face(); Ok(j) },
+        || { same()?; let mut j = serde_json::to_value(wallet::load()?).map_err(|e| e.to_string())?; same()?; j["profile"] = face(); Ok(j) },
         |f| {
+            same()?;
             let mut out: R<bool> = Ok(false);
             let mut arrived: Option<serde_json::Value> = None;
             wallet::update(|s| {
+                if let Err(e) = same() { out = Err(e); return; }
                 let Ok(mut j) = serde_json::to_value(&*s) else { out = Err("the store could not be read for merging".into()); return };
                 j["profile"] = face();
                 if !f(&mut j) { return; }
@@ -288,6 +295,7 @@ async fn sync_once() -> R<sync::Outcome> {
             }
             out
         }).await?;
+    same()?;
     sync::DIRTY.store(false, Relaxed);
     // the picker shows this profile's name and picture without opening it: leave the current ones where it can
     // ask for them, and note what they were, so a face read later is never mistaken for older than this device's

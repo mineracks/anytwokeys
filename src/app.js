@@ -379,7 +379,11 @@ async function openProfile(id) {
   $('#profiles').hidden = true;
   await bootProfile();
 }
-async function switchProfile(id) { try { await invoke('profile_open', { id }); } catch (e) { return fail(e); } location.reload(); }   // the key left memory in profile_open; the window forgets too
+// Whatever profile_open answered, the window starts afresh: it may have changed which profile the commands answer
+// from before it failed, and a window that kept its old vaults on screen would then be showing one profile and
+// asking another. What went wrong is said after the reload.
+function profileOpenFailed(e) { try { sessionStorage.setItem('a2k-open-failed', String(e)); } catch {} location.reload(); }
+async function switchProfile(id) { try { await invoke('profile_open', { id }); } catch (e) { return profileOpenFailed(e); } location.reload(); }   // the key left memory in profile_open; the window forgets too
 async function closeProfile() { try { await invoke('profile_close'); } catch {} location.reload(); }
 function paintProfileChip() {
   const chip = $('#profile-chip'); if (!profile) { chip.hidden = true; return; }
@@ -454,7 +458,12 @@ async function bootProfile() {
   try { lockInfo = await invoke('lock_status'); } catch { lockInfo = null; }
   if (lockInfo && lockInfo.sealed && !lockInfo.unlocked) await lockScreen();
   else if (lockInfo && !lockInfo.finished) { try { lockInfo = await invoke('lock_start'); } catch (e) { boot.sealFailed = String(e); } }
+  // The lock screen can stand for a long time, and the profile the commands answer from can change under it (a
+  // switch begun from the menu, another open that failed half-way). The store about to be read is the CURRENT profile's:
+  // if that is no longer the one this window was started for, start again rather than draw its vaults under this name.
+  if (profilesView && profile) { let cur = null; try { cur = (await invoke('profiles_list')).current; } catch {} if (!cur || cur.id !== profile.id) { location.reload(); return; } }
   store = await invoke('store_get');
+  { let said = null; try { said = sessionStorage.getItem('a2k-open-failed'); sessionStorage.removeItem('a2k-open-failed'); } catch {} if (said) fail(said); }
   try { osLocale = await invoke('device_locale'); } catch {}   // without it the language list and the clock still answer
   paintNet();
   // which vault was open last is remembered by its POSITION: the window's own storage is not sealed, and a vault's name says things
