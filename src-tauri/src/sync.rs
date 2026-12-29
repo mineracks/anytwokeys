@@ -451,6 +451,31 @@ pub async fn run(st: &mut State, now: u64, load: impl Fn() -> Result<Value, Stri
     Err("the sync host kept changing while this device was writing; it will be tried again".into())
 }
 
+/// What the host holds for the profile a sync record names, READ AND NOTHING ELSE: no merge, no write, nothing
+/// remembered. For looking before a sync is allowed to run again — after a restore, a merge against a host that
+/// holds something else would take the host's word for what was deleted.
+#[derive(Serialize, Clone, Debug, Default)]
+pub struct Held { pub records: usize, pub rotated: bool, pub vaults: Vec<(String, String)> }
+/// (what makes it the same vault anywhere, its name) for each vault of a view
+pub fn vaults_of(view: &Value) -> Vec<(String, String)> {
+    view.get("vaults").and_then(Value::as_array).map(|a| a.iter().map(|v| (vault_id(v), v.get("name").and_then(Value::as_str).unwrap_or("").to_string())).collect()).unwrap_or_default()
+}
+pub async fn held(st: &State) -> Result<Held, String> {
+    let keys = profile_keys(&st.root()?);
+    let all = list(&st.url, &keys).await?;
+    let rotated = all.contains_key(GONE);
+    let mut objs = BTreeMap::new();
+    for name in all.keys().filter(|n| is_record(n) && n.as_str() != GONE) {
+        let Some((plain, _, _)) = get_record(&st.url, &keys, name).await? else { continue };
+        let (_, body) = unwrap(&plain)?;
+        objs.insert(name.clone(), body);
+    }
+    let records = objs.len();
+    let index: Option<Vec<String>> = objs.get(BOOK).and_then(|b| b.get("index")).and_then(Value::as_array).map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect());
+    if let Some(ix) = &index { objs.retain(|name, _| name == BOOK || ix.contains(name)); }
+    Ok(Held { records, rotated, vaults: vaults_of(&assemble(&objs)) })
+}
+
 /// Has another device written since this one last synced? One listing, nothing fetched.
 pub async fn changed(st: &State) -> Result<bool, String> {
     let mut now = list(&st.url, &profile_keys(&st.root()?)).await?;

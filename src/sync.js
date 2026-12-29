@@ -11,11 +11,42 @@ const syncPinOk = (inp) => { const pin = inp.value;
   if (pin.length < 6) { toast('A key PIN has at least 6 characters'); return null; }
   return pin; };
 
+// ---------- a sync record set aside: what the host holds, read and nothing else ----------
+async function syncCheckPaint() {
+  const box = $('#sync-check'); if (!box) return;
+  let files = []; try { files = await invoke('sync_check_files'); } catch {}
+  box.hidden = !files.length;
+  const go = $('#sync-check-go'); if (!go || go.onclick) return;
+  go.onclick = async () => {
+    const out = $('#sync-check-out'); go.disabled = true; out.textContent = 'Reading the sync host…';
+    try {
+      const res = await invoke('sync_check');
+      const list = (names) => names.length ? '<ul style="margin:4px 0 0 18px;padding:0">' + names.slice(0, 80).map(n => `<li>${esc(n || '(no name)')}</li>`).join('') + (names.length > 80 ? `<li>and ${names.length - 80} more</li>` : '') + '</ul>' : '';
+      out.innerHTML = res.map(c => {
+        let host = c.host; try { host = new URL(c.host).host; } catch {}
+        const head = `<b>${esc(c.file === 'sync.enc' ? 'The record in use' : c.file)}</b>`;
+        if (c.error && !c.id) return `<div style="margin-bottom:12px">${head}<br><span class="warn">It could not be read: ${esc(c.error)}</span></div>`;
+        const lines = [
+          `${c.matches_profile ? 'It is this profile’s record' : '<span class="warn">It is NOT this profile’s record</span>'} · key ${esc(c.key)} · host ${esc(host)} · last synced ${esc(c.last ? new Date(c.last * 1000).toLocaleString() : 'never')} · it remembers ${c.remembered} vault${c.remembered === 1 ? '' : 's'}`,
+          c.error ? `<span class="warn">The host could not be read: ${esc(c.error)}</span>`
+            : `The host holds <b>${c.on_host}</b> vault${c.on_host === 1 ? '' : 's'} in ${c.records} record${c.records === 1 ? '' : 's'}${c.rotated ? ' · <span class="warn">its key was replaced on another device</span>' : ''}. This computer has <b>${c.here}</b>. ${c.both} are in both.`,
+          !c.error && c.only_here.length ? `<b>${c.only_here.length} here and not on the host</b> — a sync that takes the host’s word would remove them:${list(c.only_here)}` : '',
+          !c.error && c.only_host.length ? `<b>${c.only_host.length} on the host and not here:</b>${list(c.only_host)}` : '',
+          !c.error && !c.only_here.length && !c.only_host.length ? 'The host and this computer hold the same vaults.' : '',
+        ].filter(Boolean);
+        return `<div style="margin-bottom:14px">${head}<div class="muted" style="margin-top:2px">${lines.join('</div><div class="muted" style="margin-top:6px">')}</div></div>`;
+      }).join('') || 'There is no sync record to check.';
+    } catch (e) { out.textContent = 'The check did not finish: ' + String(e); }
+    go.disabled = false;
+  };
+}
+
 // ---------- App settings › Sync ----------
 async function syncPaint(force) {
   const card = $('#sync-card'); if (!card || !store || !lockInfo || !lockInfo.sealed) { if (card) card.hidden = true; return; }
   if (force || !syncInfo) { try { syncInfo = await invoke('sync_status'); } catch { return; } }
   card.hidden = false;
+  syncCheckPaint();
   const on = syncInfo.on, enrolled = syncInfo.cards || [];
   const moved = /was replaced on another device/.test(syncPaint.err || '');   // this device must be shown a key again
   const rotating = on && !!syncPaint.rotating, removing = on ? syncPaint.removing : null;
