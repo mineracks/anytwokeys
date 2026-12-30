@@ -162,6 +162,7 @@
         <div style="display:flex;flex-direction:column;gap:18px">
           <div class="field"><div class="label">Your vault address</div><div class="mono" id="addr-text" style="padding:11px 14px;border:1px solid var(--line);border-radius:6px;background:var(--panel);-webkit-user-select:text;user-select:text"></div></div>
           <div class="card" style="flex-direction:row;gap:12px;align-items:flex-start"><svg width="18" height="18" style="color:var(--gold);flex:0 0 18px;margin-top:2px"><use href="#i-warn"/></svg><div style="font-size:14px" id="addr-note"></div></div>
+          <div class="field" id="recv-ask"><label class="label" for="recv-amount">Ask for an amount, in sats (optional)</label><div class="row" style="gap:10px;align-items:center"><input id="recv-amount" inputmode="numeric" autocomplete="off" placeholder="none" style="max-width:180px"><button type="button" class="btn small" id="recv-copy-req" hidden>Copy the request</button></div><div class="muted" style="font-size:13px" id="recv-ask-note">With an amount, the code carries it, so the sender's wallet fills it in.</div></div>
           <div class="field" id="recv-prov" hidden></div>
           <div class="muted" style="font-size:13px">Deposits show on Home after one confirmation, usually within 10 to 30 minutes.</div>
         </div>
@@ -333,6 +334,7 @@
     </section>
 
     <section id="s-send" class="screen">
+      <ol class="paysteps" id="steps-send" aria-label="Steps of a payment"><li data-step="1">Details and review</li><li data-step="2">Sign</li><li data-step="3">Send</li><li data-step="4">Sent</li></ol>
       <div class="split">
         <div style="display:flex;flex-direction:column;gap:18px">
           <div class="fromchip" id="send-from" hidden><span id="send-from-text"></span><button class="linkish" type="button" id="send-from-change">Change selected coins</button></div>
@@ -362,12 +364,13 @@
             <div class="row" style="justify-content:space-between;align-items:center;margin-top:10px;gap:10px"><span class="muted" style="font-size:13px" id="coin-sum"></span><div class="row" style="gap:8px"><button class="btn small" id="coins-all">Tick all</button><button class="btn small" id="coins-none">Clear</button><button class="btn small" id="consolidate">Consolidate ticked coins</button></div></div>
           </details>
         </div>
-        <div class="card"><div class="label">Review</div><div id="review" class="muted">Fill in the destination and amount, then build the transaction to see what it will cost.</div><button class="btn primary" id="build-btn">Build transaction</button></div>
+        <div class="card"><div class="label">Review</div><div id="review" class="muted">Fill in the destination and amount, then build the transaction to see what it will cost.</div><div class="warn" id="send-said" role="alert" hidden style="font-size:14px"></div><button class="btn primary" id="build-btn">Build transaction</button><button type="button" class="linkish" id="send-change" hidden style="align-self:flex-start">Change the details</button><div class="muted" id="send-change-note" hidden style="font-size:13px"></div></div>
         <div class="card"><div class="label">Or carry on with one made elsewhere</div><div class="muted" style="font-size:14px">Load a PSBT that another copy of this app, or another wallet, built or part-signed for this vault. Every signature already on it is checked before it is accepted.</div><div class="row"><button class="btn" id="psbt-open">Open a PSBT file</button><button class="btn" id="psbt-paste-toggle">Paste one</button></div><div id="psbt-paste" hidden style="display:flex;flex-direction:column;gap:10px"><textarea id="psbt-text" class="mono" spellcheck="false" placeholder="cHNidP8B…  or  ur:crypto-psbt/…  (every part on its own line)" style="min-height:90px"></textarea><div class="row"><button class="btn primary" id="psbt-load">Load it</button></div></div></div>
       </div>
     </section>
 
     <section id="s-sign" class="screen">
+      <ol class="paysteps" id="steps-sign" aria-label="Steps of a payment"><li data-step="1">Details and review</li><li data-step="2">Sign</li><li data-step="3">Send</li><li data-step="4">Sent</li></ol>
       <div class="signgrid">
         <div class="signmain">
           <div class="card" id="ceremony">

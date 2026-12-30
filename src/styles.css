@@ -998,3 +998,12 @@ table.act td .memo{display:block;font-size:12px;line-height:1.3;max-width:380px;
 #vtabs .vt-sub{display:flex;gap:6px;padding:8px 0 10px}
 #vtabs .vt-sub button{appearance:none;border:1px solid var(--line);background:var(--panel);border-radius:999px;padding:4px 12px;font-family:var(--display);font-size:13px;font-weight:600;color:var(--muted);cursor:pointer}
 #vtabs .vt-sub button[aria-current="page"]{color:var(--ink);background:var(--gold-soft);border-color:var(--gold)}
+
+/* the steps of a payment, across Send and Sign */
+.paysteps{list-style:none;display:flex;gap:6px;margin:0 0 18px;padding:0;font-family:var(--display);font-size:13px;font-weight:600;color:var(--muted);flex-wrap:wrap;counter-reset:step}
+.paysteps li{counter-increment:step;display:flex;align-items:center;gap:8px;padding:6px 12px 6px 8px;border:1px solid var(--line);border-radius:999px;background:var(--panel)}
+.paysteps li::before{content:counter(step);display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:50%;background:var(--line);color:var(--ink);font-size:11.5px}
+.paysteps li.now{color:var(--ink);border-color:var(--gold);background:var(--gold-soft)} .paysteps li.now::before{background:var(--gold);color:#fff}
+.paysteps li.done{color:var(--ink)} .paysteps li.done::before{content:'\2713';background:var(--signal);color:#fff}
+/* a payment that is built: its details are held as they are until "Change the details" */
+#s-send.built #fee-pick,#s-send.built #coins-adv,#s-send.built #send-from-change{pointer-events:none;opacity:.55}

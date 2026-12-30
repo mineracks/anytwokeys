@@ -193,7 +193,7 @@ function show(name) {
   if (name === 'vault') renderVaultSettings();
   if (name === 'backup') { renderVaultSettings(); renderKeys(); }
   if (name === 'overview') renderOverview();
-  if (name === 'send') { closeBook(); paintTo(); loadFees(); if (vault && !vault._coins) sync().then(() => { renderCoins(); sendPreview(); }); else { renderCoins(); sendPreview(); } paintExtSend(); paintSendFrom(); }
+  if (name === 'send') { paintPaySteps(1); closeBook(); paintTo(); loadFees(); if (vault && !vault._coins) sync().then(() => { renderCoins(); sendPreview(); }); else { renderCoins(); sendPreview(); } paintExtSend(); paintSendFrom(); }
   if (name === 'messages') renderMessages();
   if (name === 'keys') renderKeys();
   if (name === 'tx') renderTx();
@@ -3261,11 +3261,22 @@ async function drawAddress(chosen) {
     for (const k of choices.list) { const b = document.createElement('button'); b.type = 'button'; b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', k === mode ? 'true' : 'false'); b.dataset.kind = k; b.textContent = KIND_WORDS[k] || k; b.onclick = () => { receiveMode[vault.name] = k; drawAddress(); }; seg.appendChild(b); }
   }
   const me = vault.name;
+  drawAddress.plain = mode === 'sp';   // a silent payment address is given as it is, with no amount in its code
+  // The vault could not be read, so which address is the next unused one is not known. The vault's first address is
+  // not offered as if it were: it may have been used, and handing it out again joins the two payments for all to see.
+  const fixed = !vault.chain_code && !vault.ext && !vault.watch && vault.keys.length > 0;   // one address, made before rotating ones: it is the address whatever the server says
+  if (!chosen && vault._receive === undefined && mode !== 'sp' && !fixed) {
+    $('#addr-text').textContent = ''; $('#addr-qr').innerHTML = ''; $('#copy-addr').disabled = true; paintRecvQr();
+    $('#addr-note').innerHTML = `<b style="font-family:var(--display);font-weight:600">The next unused address is not known.</b> This vault could not be read just now, so the app cannot tell which of its addresses have been used. <button type="button" class="linkish" id="recv-retry">Try again</button>`;
+    $('#recv-retry').onclick = () => { $('#addr-note').textContent = 'Reading the vault\u2026'; drawAddress(); };
+    return;
+  }
+  $('#copy-addr').disabled = false;
   let addr = chosen ? chosen.address : (vault._receive || vault.address);
   if (mode === 'sp') { try { addr = await invoke('sp_address', { name: me }); } catch (e) { addr = ''; fail(e); } }
   else if (mode && mode !== vault.watch.kinds[0]) { try { addr = await invoke('vault_address_kind', { name: me, kind: mode }); } catch (e) { fail(e); } }
   if (!vault || vault.name !== me) return;
-  $('#addr-text').textContent = addr;
+  $('#addr-text').textContent = addr; paintRecvQr();
   if (mode === 'sp') {
     $('#addr-note').innerHTML = `<b style="font-family:var(--display);font-weight:600">This wallet's silent payment address.</b> Give it when the sender's wallet can pay silent payments: the coins arrive as taproot outputs only this wallet's scan key can find, so nothing on the chain links them to this wallet or to each other, and the same address serves every payment. They show here once the read has reached the block they are in.`;
     const qr = qrcode(0, 'M'); qr.addData(addr); qr.make(); $('#addr-qr').innerHTML = qr.createSvgTag({ cellSize: 3, margin: 2, scalable: true });
@@ -3278,12 +3289,23 @@ async function drawAddress(chosen) {
     : vault._rotating
     ? `<b style="font-family:var(--display);font-weight:600">Fresh address, #${vault._receiveIndex}.</b> Every deposit gets its own. Any two cards can still spend all of them: the app derives each address from the card keys and the vault's chain code, and the recovery line carries both.`
     : `<b style="font-family:var(--display);font-weight:600">This vault has one address.</b> It was made before rotating addresses existed, so every deposit lands here and anyone who knows it sees its whole history.`;
-  const qr = qrcode(0, 'M'); qr.addData('bitcoin:' + addr); qr.make();
-  $('#addr-qr').innerHTML = qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
+  paintRecvQr();
   paintReceiveProv(addr);
   const back = $('#addr-back'); if (back) back.onclick = (e) => { e.preventDefault(); drawAddress(); };
 }
 $('#copy-addr').onclick = () => { navigator.clipboard.writeText($('#addr-text').textContent).then(() => toast('Address copied')); };
+// An amount to ask for: the code and the copied request carry it (BIP 21), so the sender's wallet fills it in.
+const recvAmount = () => +(($('#recv-amount').value || '').replace(/[^0-9]/g, '') || 0);
+const recvUri = (addr) => { const n = recvAmount(); return 'bitcoin:' + addr + (n ? '?amount=' + (n / 1e8).toFixed(8).replace(/0+$/, '').replace(/\.$/, '') : ''); };
+function paintRecvQr() {
+  const addr = $('#addr-text').textContent, n = recvAmount(), plain = drawAddress.plain;
+  $('#recv-copy-req').hidden = !n || plain || !addr; $('#recv-ask').hidden = !!plain || !addr;
+  $('#recv-ask-note').textContent = n ? `The code asks for ${sats(n)} sats at this address.` : 'With an amount, the code carries it, so the sender\u2019s wallet fills it in.';
+  if (!addr || plain) return;
+  const qr = qrcode(0, 'M'); qr.addData(recvUri(addr)); qr.make(); $('#addr-qr').innerHTML = qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
+}
+$('#recv-amount').addEventListener('input', paintRecvQr);
+$('#recv-copy-req').onclick = () => navigator.clipboard.writeText(recvUri($('#addr-text').textContent)).then(() => toast('Payment request copied'));
 
 // ---------- send ----------
 async function loadFees() {
@@ -3842,7 +3864,31 @@ function sendFields() {
 // What the Send form says, as one string: a built spend remembers it, so a later edit to the form is seen for what it is.
 const sendKey = () => { const f = sendFields(); return JSON.stringify([f.to, f.all, f.all ? 0 : f.amount, feeLevel, feeLevel === 'custom' ? f.rate : 0, [...coinPick].sort()]); };
 let sendStale = false;
-function sendUnbuild() { if (built && built.key) built = null; $('#build-btn').textContent = 'Build transaction'; $('#build-btn').onclick = buildSpend; }
+function sendUnbuild() { if (built && built.key) built = null; $('#build-btn').textContent = 'Build transaction'; $('#build-btn').onclick = buildSpend; sendLock(false); }
+// Once a payment is built its details are held: the boxes cannot be typed in, and "Change the details" is the one way
+// to alter them. It gives up the built payment, and says so first when signatures are already on it.
+function sendLock(on) {
+  $('#s-send').classList.toggle('built', on);
+  for (const id of ['#send-to', '#send-all', '#fee-custom', '#book-to', '#paste-to', '#scan-to', '#coins-all', '#coins-none', '#consolidate']) { const el = $(id); if (el) el.disabled = on; }
+  $('#send-amount').disabled = on || $('#send-all').checked;
+  $$('#coin-list input, #coin-plans button').forEach(i => { if (on) i.disabled = true; else if (!i.title.startsWith('Frozen')) i.disabled = false; });
+  $('#send-change').hidden = !on; $('#send-change').textContent = 'Change the details'; delete $('#send-change').dataset.armed; $('#send-change-note').hidden = true;
+  paintPaySteps();
+}
+$('#send-change').onclick = async () => {
+  const b = $('#send-change'), note = $('#send-change-note');
+  let st = null; try { st = await invoke('spend_ceremony', { name: vault.name }); } catch {}
+  if (st && st.ours && st.have > 0 && !b.dataset.armed) { b.dataset.armed = '1'; b.textContent = 'Yes, give it up and change the details'; note.hidden = false; note.textContent = `The payment that is built has ${st.have} of ${st.need} signatures. Changing the details gives it up, and those signatures with it. Nothing has been sent.`; return; }
+  try { if (st && st.ours) await invoke('spend_discard'); } catch (e) { return fail(e); }
+  sendStale = false; sendUnbuild(); paintStaged('send'); sendPreview();
+};
+// what is wrong with the form, said beside the button that was pressed, until the form is touched again
+function sendSay(text) { const el = $('#send-said'); el.textContent = text || ''; el.hidden = !text; }
+// where a payment has got to, drawn the same on Send and on Sign
+function paintPaySteps(at) {
+  if (at === undefined) at = $('#s-sign').classList.contains('on') ? (paintPaySteps.sign || 2) : 1;
+  for (const id of ['#steps-send', '#steps-sign']) $$(id + ' li').forEach(li => { const n = +li.dataset.step; li.classList.toggle('done', n < at || (at === 4 && n === 4)); li.classList.toggle('now', n === at && at !== 4); if (n === at) li.setAttribute('aria-current', 'step'); else li.removeAttribute('aria-current'); });
+}
 async function sendPreview() {
   // Once a spend is built the Review shows that spend and nothing else. If the form still says what was built, the
   // figures stay as they were at the build; if it has been edited, the form is no longer the built spend: say so, and
@@ -3880,7 +3926,7 @@ function paintReview() {
   const money_ = (v) => k && k.ccy && v !== null && v !== undefined ? money(v, k.ccy) : null;
   const row = (a, b) => `<div class="row" style="justify-content:space-between;gap:12px"><span class="muted">${a}</span><span style="text-align:right">${b}</span></div>`;
   let out = `<div style="display:flex;flex-direction:column;gap:8px;font-size:14px">
-    ${row('To', `<span class="mono">${esc(f.to.slice(0, 10))}…${esc(f.to.slice(-6))}</span>`)}
+    ${row('To', `<span class="mono" style="overflow-wrap:anywhere;font-size:12.5px">${esc(f.to)}</span>`)}
     ${row('Amount', f.all ? sats(ch.send) + ' sats — everything, less the fee' : sats(ch.send) + ' sats')}
     ${row('Coins', `${ch.chosen.length}${coinPick.size ? ' chosen by you' : ' picked by the app'} · ${sats(ch.spending)} sats`)}
     ${row('Fee', `${sats(ch.fee)} sats · ${ch.vsize} vB`)}
@@ -3935,11 +3981,13 @@ document.addEventListener('click', (e) => {
 $('#build-btn').onclick = buildSpend;
 async function buildSpend() {
   const to = $('#send-to').value.trim(), all = $('#send-all').checked, amount = +($('#send-amount').value.replace(/[^0-9]/g, '') || 0);
-  if (!to) return toast('Enter a destination address');
-  if (!all && !amount) return toast('Enter an amount in sats');
+  sendSay('');
+  if (!to) { $('#send-to').focus(); return sendSay('Enter the address to pay.'); }
+  if (!all && !amount) { $('#send-amount').focus(); return sendSay('Enter an amount in sats, or tick "send everything".'); }
   const rate = feeRate();
-  if (!rate) return toast('Give a fee rate in sats per virtual byte, or choose Slow, Medium or Fast');
-  if (paintReview.block) return toast('This vault refuses to mix coins of different provenance. Change the coins, or the policy in Vault settings.', 6000);
+  if (!rate) return sendSay('Give a fee rate in sats per virtual byte, or choose Slow, Medium or Fast.');
+  if (paintReview.block) return sendSay('This vault refuses to mix coins of different provenance. Change the coins, or the policy in Vault settings.');
+  if (sendPrevErr) return sendSay(sendPrevErr);
   try {
     const key = sendKey();
     const b = await invoke('spend_build', { name: vault.name, to, amount, rate, sendAll: all, coins: [...coinPick] });
@@ -3949,12 +3997,13 @@ async function buildSpend() {
     // a segwit transaction's id cannot change when it is signed, so what the person said this spend is can be
     // recorded against it now, before a single signature
     if (disposalKind) { try { store = await invoke('disposal_set', { name: vault.name, txid: built.txid, kind: disposalKind }); } catch (e) { fail(e); } }
-    $('#build-btn').textContent = 'Sign with keys'; $('#build-btn').onclick = () => show('sign');
-  } catch (e) { fail(e); }
+    $('#build-btn').textContent = 'Sign with keys'; $('#build-btn').onclick = () => show('sign'); sendLock(true);
+  } catch (e) { sendSay(String(e && e.message || e)); console.error(e); }
 }
+['#send-to', '#send-amount', '#send-all', '#fee-custom'].forEach(id => $(id).addEventListener('input', () => sendSay('')));
 // the Send form back to empty, for after a spend has gone or been given up
 function sendReset() {
-  built = null; sendStale = false; coinPick.clear(); sendPrev = null; sendPrevErr = '';
+  built = null; sendStale = false; coinPick.clear(); sendPrev = null; sendPrevErr = ''; sendSay(''); sendLock(false);
   $('#send-to').value = ''; $('#send-amount').value = ''; $('#send-amount').disabled = false; $('#send-all').checked = false;
   $('#build-btn').textContent = 'Build transaction'; $('#build-btn').onclick = buildSpend;
 }
@@ -4114,6 +4163,7 @@ async function renderSign() {
   let st = null; try { st = await invoke('spend_ceremony', { name: vault.name }); } catch {}
   if (!st || !st.ours) {
     for (const id of ['#ceremony', '#export-card', '#broadcast-card', '#message-card']) $(id).hidden = true; stopQr();
+    { const sentHere = renderSign.sent && renderSign.sent.vault === vault.name; $('#steps-sign').hidden = !sentHere; if (sentHere) { paintPaySteps.sign = 4; paintPaySteps(4); } }
     $('#nospend').hidden = false;
     // a spend that has just gone stays said here, with its id, until the person leaves the screen
     const sent = renderSign.sent && renderSign.sent.vault === vault.name ? renderSign.sent : null;
@@ -4135,7 +4185,8 @@ async function renderSign() {
     : (signed.length ? `${signed.join(' and ')} ${signed.length === 1 ? 'has' : 'have'} signed. ` : '') + `${left === 1 ? 'One more key' : left + ' more keys'}${open.length > left ? ', any of ' : ': '}${open.join(', ')}.` + (st.inputs > 1 ? ` Each key signs all ${st.inputs} inputs${st.keys.some(k => isCard(packedForm(k.pubkey))) ? '' : ', one touch each'}.` : '');
   const out = st.pays.filter(p => !p.ours), back = st.pays.filter(p => p.ours).reduce((a, p) => a + p.sats, 0);
   // every address in full: this line is the only place a key without a screen of its own has its payment shown
-  const paysHtml = (out.length ? out.map(p => `<div>Pays <b>${sats(p.sats)} sats</b> to <span class="mono" style="overflow-wrap:anywhere;-webkit-user-select:text;user-select:text">${esc(p.address)}</span></div>`).join('') : '<div>Pays nothing outside this vault</div>') + `<div>${back ? `${sats(back)} back to this vault · ` : ''}fee ${sats(st.fee)} sats</div>`;
+  const fx = (n) => { const f = txFacts[vault.name]; return f && f.now && f.ccy && vault.network === 'mainnet' ? ` <span class="muted">(${esc(worth(n, f.now, f.ccy))} now)</span>` : ''; };
+  const paysHtml = (out.length ? out.map(p => `<div>Pays <b>${sats(p.sats)} sats</b>${fx(p.sats)} to <span class="mono" style="overflow-wrap:anywhere;-webkit-user-select:text;user-select:text">${esc(p.address)}</span></div>`).join('') : '<div>Pays nothing outside this vault</div>') + `<div>${back ? `${sats(back)} back to this vault · ` : ''}fee ${sats(st.fee)} sats</div>`;
   if ($('#sign-summary')._html !== paysHtml) { $('#sign-summary')._html = paysHtml; $('#sign-summary').innerHTML = paysHtml; }
   renderSign.what = (out.length ? out.map(p => `${sats(p.sats)} sats to ${p.address}`).join(', ') : 'Nothing left this vault') + ` · fee ${sats(st.fee)} sats`;
   const tiles = st.keys.map(k => {
@@ -4149,6 +4200,8 @@ async function renderSign() {
   }).join('');
   if (renderSign.tiles !== tiles) { renderSign.tiles = tiles; $('#cer-keys').innerHTML = tiles; }   // unchanged tiles keep their pulse running
   const staged = (await invoke('store_get')).last_message;
+  $('#steps-sign').hidden = !!staged; paintPaySteps.sign = st.ready ? 3 : 2; if (!staged) paintPaySteps(paintPaySteps.sign);
+  $('#broadcast-btn').textContent = out.length === 1 ? `Send ${sats(out[0].sats)} sats` : 'Send it';
   paintCrumbs.via = staged ? 'messages' : 'send'; paintCrumbs('sign');
   if (staged) { $('#sign-summary')._html = null; $('#sign-summary').innerHTML = `Message for <span class="mono">${staged.address.slice(0, 14)}…${staged.address.slice(-6)}</span>: “${staged.message.length > 60 ? staged.message.slice(0, 60) + '…' : staged.message}”`; $('#message-summary').textContent = `The proof for ${staged.address} is fully signed. Nothing is broadcast; the signature is text you can hand to whoever asked.`; }
   $('#message-card').hidden = !(st.ready && staged);
