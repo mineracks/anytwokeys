@@ -67,6 +67,23 @@ function askTwice(btn, question, yesLabel, act) {
     btn._t = setTimeout(disarm, 15000);
   };
 }
+// The heaviest weight, for what destroys a whole profile's worth: the press opens a box under the button's row that
+// says what goes, and the action runs only once the word has been typed. Nothing is armed by a timer or a second press.
+function askTyped(btn, question, word, yesLabel, act) {
+  const close = () => { if (btn._note) { btn._note.remove(); btn._note = null; } };
+  btn.onclick = () => {
+    if (btn._note) return close();
+    const note = document.createElement('div'); note.className = 'asknote'; note.setAttribute('role', 'alert');
+    note.innerHTML = `<span style="flex-basis:100%">${esc(question)}</span><label style="display:flex;gap:8px;align-items:center">Type <b>${esc(word)}</b> to go ahead <input type="text" autocomplete="off" autocapitalize="off" spellcheck="false" style="width:140px;padding:6px 10px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--ink)"></label><button type="button" class="btn small" data-yes disabled>${esc(yesLabel)}</button><button type="button" class="linkish" data-keep>Keep it</button>`;
+    const inp = note.querySelector('input'), yes = note.querySelector('[data-yes]');
+    inp.oninput = () => { yes.disabled = inp.value.trim().toLowerCase() !== word.toLowerCase(); };
+    inp.onkeydown = (e) => { if (e.key === 'Enter' && !yes.disabled) yes.click(); if (e.key === 'Escape') { e.stopPropagation(); close(); } };
+    note.querySelector('[data-keep]').onclick = close;
+    yes.onclick = async () => { close(); try { await act(); } catch (e) { fail(e); } };
+    (btn.closest('.row, .rowwrap, .btn-grid') || btn).insertAdjacentElement('afterend', note); btn._note = note;
+    note.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); inp.focus();
+  };
+}
 // where the person goes to let the app use the camera, said for the device in their hand (phone.js sets the class)
 const cameraDenied = () => document.body.classList.contains('android') ? 'This phone is not letting Any Two Keys use the camera: allow it in Settings \u203a Apps \u203a Any Two Keys \u203a Permissions \u203a Camera.'
   : document.body.classList.contains('ios') ? 'This iPhone is not letting Any Two Keys use the camera: allow it in Settings \u203a Any Two Keys \u203a Camera.'
@@ -117,6 +134,7 @@ function show(name) {
   if (name === 'activity') { if (vault && !vault._coins) sync(); else paintActivity(); }
   if (name === 'addresses') { recPageClose('addr'); renderAddresses(); if (vault && vault._rotating === undefined) sync().catch(() => {}).then(() => { if (!$('#s-addresses').classList.contains('on')) return; if (vault && vault._rotating === undefined) { $('#addr-state-text').textContent = 'This vault could not be read, so its addresses cannot be listed yet.'; $('#addr-state-row').hidden = false; } else renderAddresses(); }); }
   if (name === 'coins') { recPageClose('coin'); if (vault && !vault._coins) sync().then(() => Promise.resolve(renderAddresses()).then(renderCoins2)); else Promise.resolve(renderAddresses()).then(renderCoins2); }
+  if (name === 'home') paintImportSaid();
   if (name === 'vault') renderVaultSettings();
   if (name === 'backup') { renderVaultSettings(); renderKeys(); }
   if (name === 'overview') renderOverview();
@@ -1053,7 +1071,9 @@ function paintZone(over, busy) { const z = $('#tx-addfiles'), has = !!$('#tx-fil
   z.classList.toggle('slim', has && !over); z.classList.toggle('over', !!over); z.classList.toggle('busy', !!busy); z.disabled = !!busy;
   $('#tx-dz-main').textContent = busy ? 'Adding…' : over ? 'Let go to attach' : has ? 'Drop more files' : 'Drop files here';
   $('#tx-dz-sub').innerHTML = busy ? '' : over ? 'to this transaction' : has ? 'or <u>choose files</u>' : 'or <u>choose files</u> · paste a picture with ⌘V'; }
-const toggleStrip = () => { $('#tx-strip').classList.toggle('on'); paintStrip(); };
+// the choice is kept on this computer: turned off, it stays off, and the line beside it says so in the warning colour
+const toggleStrip = () => { $('#tx-strip').classList.toggle('on'); try { localStorage.setItem('a2k-strip', stripOn() ? 'on' : 'off'); } catch {} paintStrip(); };
+try { if (localStorage.getItem('a2k-strip') === 'off') $('#tx-strip').classList.remove('on'); } catch {}
 $('#tx-strip').onclick = toggleStrip; $('#tx-strip').onkeydown = (e) => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); toggleStrip(); } };
 paintStrip();
 function attachDone(r, name) {
@@ -1175,6 +1195,20 @@ function paintTransferProposals() {
     none.onclick=async()=>{none.disabled=true;try {for (const p of g) store=await invoke('transfer_answer',{key:p.key,yes:false}); await refreshTransferLinks(); if(vault){vault=store.vaults.find(v=>v.name===vault.name)||vault;repaintFacts(txFacts[vault.name]);renderHomeSummary();}} catch(e){fail(e);} finally {none.disabled=false;}};
     gd.appendChild(none); list.appendChild(gd);
   }
+  // What has already been answered, so a wrong answer can be seen and taken back: the pair is then asked again.
+  { const said = Object.entries(store.transfer_answers || {}).filter(([, a]) => a.pair.from === vault.name || a.pair.to === vault.name).sort((x, y) => y[1].pair.at - x[1].pair.at);
+    if (said.length) {
+      const det = document.createElement('details'); det.className = 'adv'; det.id = 'transfer-answered'; det.style.marginTop = '10px'; det.open = !!paintTransferProposals.answeredOpen;
+      det.addEventListener('toggle', () => { paintTransferProposals.answeredOpen = det.open; });
+      det.innerHTML = `<summary>Answered: ${sats(said.length)}</summary><p class="muted" style="font-size:13px;margin:8px 0">A Yes moves the cost across with the coins, so no gain is realised; a No leaves each side as a payment and a deposit. Taking an answer back puts the figures as they were and asks again.</p>`;
+      const al = document.createElement('div'); al.className = 'tp-list'; det.appendChild(al);
+      for (const [key, a] of said) { const c = a.pair, d = document.createElement('div'); d.className = 'tp';
+        d.innerHTML = `<div class="tp-what"><div class="tp-head"><b>${esc(c.from)}</b> \u2192 <b>${esc(c.to)}</b> <span class="muted">\u00b7 ${new Date(c.at * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}</span></div><div>${sats(c.out)} sats out \u00b7 ${sats(c.incoming)} sats in \u00b7 you said <b>${a.yes ? 'yes, a move between my own wallets' : 'no, not a move'}</b></div></div>`;
+        const act = document.createElement('div'); act.className = 'tp-act'; const b = document.createElement('button'); b.type = 'button'; b.className = 'btn small'; b.textContent = 'Ask again'; b.dataset.transferUnanswer = key;
+        b.onclick = async () => { b.disabled = true; try { store = await invoke('transfer_unanswer', { key }); await refreshTransferLinks(); if (vault) { vault = store.vaults.find(v => v.name === vault.name) || vault; vaultLedger.memo = {}; repaintFacts(txFacts[vault.name]); renderHomeSummary(); paintTransferProposals(); } } catch (e) { fail(e); b.disabled = false; } };
+        act.appendChild(b); d.appendChild(act); al.appendChild(d); }
+      box.appendChild(det);
+    } }
   $('#transfer-check').disabled=checkingTransfers;
   $('#transfer-check').onclick=async()=>{
     if(checkingTransfers)return;checkingTransfers=true;
@@ -5576,7 +5610,7 @@ $('#spark-read') && ($('#spark-read').onclick = async () => {
     const v = await invoke('spark_restore', { name, address });
     store = await invoke('store_get'); vault = store.vaults.find(x => x.name === v.name) || v;
     note.textContent = '';
-    toast(`Watching \u2018${v.name}\u2019. Its balance and transfers come from Spark, and cannot be checked against the chain.`, 8000);
+    importSaid([v.name], `Watching \u2018${v.name}\u2019 at ${v.address}. Its balance and transfers come from Spark, and cannot be checked against the chain. Check the address is the one your wallet shows.`);
     renderTabs(); show('home');
   } catch (e) { note.textContent = 'An anonymous read may be empty or private. Open the seed-word section to enrol a key as the reader.'; fail(e); }
 });
@@ -5651,7 +5685,7 @@ $('#spark-words-go') && ($('#spark-words-go').onclick = async () => {
     seedClear();
     store = await invoke('store_get'); vault = store.vaults.find(x => x.name === v.name) || v;
     note.textContent = '';
-    toast(`Watching \u2018${v.name}\u2019 as ${v.address.slice(0, 14)}\u2026 The words were not kept.`, 8000);
+    importSaid([v.name], `Watching \u2018${v.name}\u2019 as ${v.address}. The words were not kept. Check the address is the one your wallet shows.`);
     renderTabs(); show('home');
   } catch (e) { seedClear(); note.textContent = 'The words were cleared. An empty anonymous answer can also mean private. Enter them again and choose Gate this wallet with a key for authenticated discovery.'; fail(e); }
 });
@@ -5674,7 +5708,7 @@ $('#liquid-read') && ($('#liquid-read').onclick = async () => {
     store = await invoke('store_get'); vault = store.vaults.find(x => x.name === v.name) || v;
     note.textContent = '';
     const l = v.liquid, lb = l.balances[LIQUID_LBTC] || 0, others = Object.entries(l.balances).filter(([a]) => a !== LIQUID_LBTC).map(([a, u]) => liquidAmount(l, a, u)).join(', ');
-    toast(`Watching \u2018${v.name}\u2019 at ${l.path}: ${sats(lb)} sats of L-BTC${others ? ', ' + others : ''}, ${Object.keys(l.txs).length} transactions. The words were not kept.`, 10000);
+    importSaid(store.vaults.filter(x => x.liquid && x.liquid.xpub === l.xpub).map(x => x.name), `Watching \u2018${v.name}\u2019 at ${l.path}: ${sats(lb)} sats of L-BTC${others ? ', ' + others : ''}, ${Object.keys(l.txs).length} transactions. The words were not kept. Check the balance against what your wallet shows.`);
     renderTabs(); show('home');
   } catch (e) { seedClear(); note.textContent = 'The words were cleared.'; fail(e); }
   $('#liquid-read').disabled = false;
@@ -5741,9 +5775,23 @@ $('#muun-read') && ($('#muun-read').onclick = async () => {
     $('#muun-code').value = '';   // the code has done its work and is not kept, on screen or anywhere else
     store = await invoke('store_get'); vault = store.vaults.find(x => x.name === v.name) || v;
     note.textContent = '';
-    toast(`Watching \u2018${v.name}\u2019, keys ${v.muun.fp_user} and ${v.muun.fp_cosign} \u2014 they should be the two fingerprints your kit names. Reading its history from the chain.`, 9000);
+    importSaid([v.name], `Watching \u2018${v.name}\u2019, keys ${v.muun.fp_user} and ${v.muun.fp_cosign}. They should be the two fingerprints your kit names. Its history is being read from the chain.`);
     renderTabs(); show('home');
   } catch (e) { note.textContent = ''; fail(e); }
+});
+// A wallet read from an address, from words or from a kit is saved as it is read. What was read stays written on its
+// Home until the person says it is the right one, with a way to forget it again if it is not.
+function importSaid(names, text) { importSaid.now = { names, text }; paintImportSaid(); }
+function paintImportSaid() {
+  const box = $('#import-said'), n = importSaid.now, mine = !!(n && vault && n.names.includes(vault.name));
+  box.hidden = !mine; if (!mine) return;
+  $('#import-said-text').textContent = n.text;
+}
+$('#import-keep').onclick = () => { importSaid.now = null; paintImportSaid(); };
+askTwice($('#import-forget'), 'Forget what was just added? Nothing was sent and no coins are touched; it can be added again.', 'Yes, forget it', async () => {
+  const n = importSaid.now; if (!n) return; importSaid.now = null;
+  for (const name of n.names) if (store.vaults.some(v => v.name === name)) store = await invoke('vault_forget', { name });
+  await refreshTransferLinks(); vault = null; boot();
 });
 async function startCam(deviceId) {
   if (camStream && !deviceId) return;
@@ -6281,7 +6329,7 @@ function renderProfileCard() {
     $('#pc-generate').textContent = profile.persona_seed ? 'Regenerate' : 'Generate'; }
 }
 function renderPersonaCard() {}
-askTwice($('#pc-generate'), 'Generate a persona into this profile? Everything in it is replaced: every vault, record, entity and place.', 'Generate it', async () => {
+askTyped($('#pc-generate'), 'Generate a persona into this profile? Everything in it is replaced: every vault, record, entity and place. It cannot be undone.', 'replace', 'Replace everything', async () => {
   const seed = $('#pc-seed').value.trim(); $('#pc-generate').disabled = true;
   try { const made = await invoke('persona_generate', { seed: seed || null }); store = await invoke('store_get'); vault = store.vaults[0] || null; renderTabs(); profilesView = await invoke('profiles_list').catch(() => profilesView); profile = (profilesView && profilesView.current) || profile;
     const out = $('#pc-persona-out'); out.hidden = false;
@@ -6308,7 +6356,7 @@ $('#pc-save').onclick = () => pcSet({ name: $('#pc-name').value });
 $('#pc-start').onclick = () => pcSet({ start: !profile.start }); $('#pc-start').onkeydown = (e) => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); pcSet({ start: !profile.start }); } };
 $('#pc-discreet').onclick = () => pcSet({ discreet: !profile.discreet }); $('#pc-discreet').onkeydown = (e) => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); pcSet({ discreet: !profile.discreet }); } };
 $('#pc-switch').onclick = closeProfile;
-askTwice($('#pc-delete'), 'Delete this profile and everything in it? Its key leaves the Keychain first, then its folder. Coins stay on the chain; every record here goes.', 'Delete it', async () => {
+askTyped($('#pc-delete'), 'Delete this profile and everything in it? Its key leaves the Keychain first, then its folder. Coins stay on the chain; every record here goes. It cannot be undone.', 'delete', 'Delete this profile', async () => {
   try { const id = profile.id; await invoke('profile_close'); await invoke('profile_delete', { id }); location.reload(); } catch (e) { console.error(e); profileOpenFailed('The profile was not deleted: ' + String(e && e.message || e)); } });
 $('#net-pick').addEventListener('click', async (e) => { const o = e.target.closest('.opt'); if (!o) return; store = await invoke('settings_set', { network: o.dataset.net, custom: store.settings.custom, electrum: store.settings.electrum, explorer: store.settings.explorer }); toast('New vaults will use ' + o.dataset.net); renderSettings(); $('#welcome-net').textContent = store.settings.network; });
 $('#own-servers').onclick = async () => { store = await invoke('settings_set', { network: netName(), custom: !store.settings.custom, electrum: $('#c-electrum').value, explorer: $('#c-explorer').value }); renderSettings(); };

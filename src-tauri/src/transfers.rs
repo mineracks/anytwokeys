@@ -317,6 +317,13 @@ pub fn answer(key:&str,yes:bool)->Result<wallet::Store,String> {
         i.reconcile(&s,false);Ok(s)
     })
 }
+/// Take an answer back: the pair is a suggestion again, and the figures are as they were before it was answered.
+pub fn unanswer(key:&str)->Result<wallet::Store,String> {
+    with_index(|i| {
+        let s=wallet::update(|s| {s.transfer_answers.remove(key);})?;
+        i.reconcile(&s,false);Ok(s)
+    })
+}
 pub fn clear() { if let Ok(mut g)=INDEX.lock(){*g=None;} }
 
 #[cfg(test)]
@@ -476,6 +483,11 @@ mod tests {
         let mut i=indexed();let n=i.pair_builds;i.build();assert_eq!(i.pair_builds,n);
         i.active.insert("c".into(),"C".into());i.cache.vaults.insert("c".into(),snap("C","cc",&[(20000,10001,"historic")]));i.build();assert_eq!(i.pair_builds,n+2);assert!(i.view.proposals.iter().all(|p|!p.unique));
         i.cache.vaults.get_mut("b").unwrap().fingerprint="different".into();i.build();assert_eq!(i.pair_builds,n+4);
+    }
+    #[test] fn an_answer_taken_back_is_a_suggestion_again() {
+        let mut i=indexed();let p=i.view.proposals[0].pair.clone();let key=p.key();
+        i.answers.insert(key.clone(),Answer{yes:true,pair:p});i.build();assert!(i.view.proposals.is_empty());assert_eq!(i.view.links["A"]["out"].tier,3);
+        i.answers.remove(&key);i.build();assert_eq!(i.view.proposals.len(),1);assert!(i.view.links.get("A").map_or(true,|l|l.get("out").map_or(true,|x|x.tier!=3)));
     }
     #[test] fn user_answers_round_trip_in_store() {
         let i=indexed();let p=i.view.proposals[0].pair.clone();let mut s=wallet::Store::default();s.transfer_answers.insert(p.key(),Answer{yes:false,pair:p});
