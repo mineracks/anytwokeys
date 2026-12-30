@@ -97,8 +97,7 @@
   <div class="brand"><svg width="26" height="26"><use href="#ring"/></svg>Any Two Keys</div>
   <div class="nav" data-go="overview" id="nav-overview"><svg><use href="#i-overview"/></svg>All vaults</div>
   <div class="nav" data-go="entities"><svg><use href="#i-entity"/></svg>Entities</div>
-  <div class="nav" data-go="allkeys"><svg><use href="#i-keys"/></svg>Keys</div>
-  <div class="nav" data-go="places"><svg><use href="#i-place"/></svg>Locations</div>
+  <div class="nav" data-go="security"><svg><use href="#i-keys"/></svg>Security</div>
   <div class="nav" data-go="settings"><svg><use href="#i-settings"/></svg>App settings</div>
   <div style="border-top:1px solid var(--line);margin:8px 0"></div>
   <div class="label sidegroup">Vaults</div>
@@ -436,6 +435,15 @@
       <div class="card" id="ent-summary"></div>
     </section>
 
+    <section id="s-security" class="screen">
+      <div class="card" id="sec-act"></div>
+      <div class="card" id="sec-gate" hidden></div>
+      <div class="card" id="sec-vaults"></div>
+      <div class="card"><div class="label">Reminders</div>
+        <div class="field"><label class="cap" for="sec-drill-every">Remind me to prove each vault recoverable</label><div class="row" style="gap:12px;align-items:center"><select id="sec-drill-every" style="max-width:260px"><option value="30">every 30 days</option><option value="90">every 90 days</option><option value="180">every 6 months</option><option value="365">once a year</option><option value="0">never ask</option></select><span class="muted" id="sec-drill-said" role="status" style="font-size:13px"></span></div></div>
+      </div>
+    </section>
+
     <section id="s-allkeys" class="screen">
       <div class="card" id="allkeys-gate" hidden></div>
       <div class="card" id="allkeys-main" hidden><div class="label">Every key</div>
@@ -451,7 +459,7 @@
           <div class="muted" style="font-size:13.5px;max-width:720px">One place often holds a key of several vaults — the safe has key 1 of this vault and key 1 of that one. Naming the place once shows what each place really holds, and warns when one place alone could spend a vault.</div>
           <div class="muted" id="places-sum" style="font-size:13px"></div>
           <div class="tp-list" id="places-list"></div>
-          <div class="row" style="margin-top:12px"><button class="btn primary" type="button" id="place-new">New location</button></div>
+          <div class="row" style="margin-top:12px"><button class="btn primary" type="button" id="place-new">New place</button></div>
           <div id="place-form-slot"></div>
         </div>
       </div>

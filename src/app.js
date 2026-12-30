@@ -111,8 +111,15 @@ const VTABS = [['Summary', ['home'], [['home', 'Summary']]], ['Activity', ['acti
   ['Coins', ['coins', 'addresses', 'own'], [['coins', 'Coins'], ['addresses', 'Addresses']]],
   ['Keys', ['keys', 'backup'], [['keys', 'Keys'], ['backup', 'Backup']]],
   ['More', ['vault', 'messages'], [['vault', 'Vault settings'], ['messages', 'Messages']]]];
+const SEC_TABS = [['Vaults', ['security']], ['Keys', ['allkeys']], ['Places', ['places', 'place']]];
 function paintVtabs(name) {
-  const box = $('#vtabs'), inV = !!vault && !APP_LEVEL.has(name); box.hidden = !inV; if (!inV) return;
+  const box = $('#vtabs'), inV = !!vault && !APP_LEVEL.has(name);
+  // Security is one section of the whole profile: its vaults, its keys and the places they are kept, as tabs
+  if (SEC_TABS.some(t => t[1].includes(name))) { box.hidden = false; $('#vt-sub').hidden = true; $('#vt-act').innerHTML = '';
+    $('#vt-tabs').setAttribute('aria-label', 'Security');
+    $('#vt-tabs').innerHTML = SEC_TABS.map(([label, screens]) => `<button type="button" data-go="${screens[0]}"${screens.includes(name) ? ' aria-current="page"' : ''}>${label}</button>`).join(''); return; }
+  $('#vt-tabs').setAttribute('aria-label', 'This vault');
+  box.hidden = !inV; if (!inV) return;
   const can = (go) => { const n = $(`#side-vault-items .nav[data-go="${go}"]`); return !!n && !n.hidden; };
   let sub = '';
   $('#vt-tabs').innerHTML = VTABS.map(([label, screens, subs]) => { const open = subs.filter(([go]) => can(go)); if (!open.length) return '';
@@ -154,7 +161,7 @@ function show(name) {
   const first = ['setup', 'restore'].includes(name) && !vault;
   $('#welcome').hidden = true; $('#shell').hidden = false;
   $$('.screen').forEach(s => s.classList.toggle('on', s.id === 's-' + name));
-  const navName = name === 'sign' ? (paintCrumbs.via || 'send') : name === 'tx' ? 'activity' : name;   // Sign has no sidebar entry of its own: light the screen it came from
+  const navName = name === 'sign' ? (paintCrumbs.via || 'send') : name === 'tx' ? 'activity' : ['allkeys', 'places', 'place'].includes(name) ? 'security' : name;   // Sign has no sidebar entry of its own: light the screen it came from
   $$('.nav[data-go]').forEach(n => n.classList.toggle('on', n.dataset.go === navName));
   // the vault you are in stays lit on every screen that is about it, matching the breadcrumb; not while making another, nor in app settings
   // a watched wallet has no keys here: the screens that would sign are not offered at all
@@ -171,7 +178,7 @@ function show(name) {
   const inVault = vault && !APP_LEVEL.has(name);
   paintVtabs(name);
   $$('#vault-tabs .nav').forEach(n => n.classList.toggle('on', !!inVault && n.dataset.vault === vault.name));
-  $('#title').textContent = { overview: 'All vaults', home: vault ? vault.name : 'Vault', activity: 'Activity', send: 'Send', receive: 'Receive', coins: 'Coins', addresses: 'Addresses', vault: 'Vault settings', backup: 'Backup', keys: 'Keys', settings: 'App settings', places: 'Locations', entities: 'Entities', allkeys: 'Keys', setup: 'New vault · enrol keys', restore: 'Restore a vault', sign: 'Sign', messages: 'Messages' }[name] || '';
+  $('#title').textContent = { overview: 'All vaults', home: vault ? vault.name : 'Vault', activity: 'Activity', send: 'Send', receive: 'Receive', coins: 'Coins', addresses: 'Addresses', vault: 'Vault settings', backup: 'Backup', keys: 'Keys', settings: 'App settings', places: 'Places', security: 'Security', entities: 'Entities', allkeys: 'Keys', setup: 'New vault · enrol keys', restore: 'Restore a vault', sign: 'Sign', messages: 'Messages' }[name] || '';
   $('#title-edit').hidden = !(name === 'home' && vault); $('#title-input').hidden = true; $('#title').hidden = false;
   if (name === 'own') $('#title').textContent = ownState.kind === 'split' ? 'Split coin' : 'Combine coins';
   if (name === 'entity') $('#title').textContent = (entityOf(entPage) || {}).name || 'Entity';
@@ -205,19 +212,20 @@ function show(name) {
   if (name === 'entities') renderEntities();
   if (name === 'entity') renderEntity();
   if (name === 'allkeys') renderAllKeys();
+  if (name === 'security') renderSecurity();
   if (name === 'own') renderOwn();
   if (name === 'sign') renderSign();
   void first;
 }
 document.addEventListener('click', (e) => { const go = e.target.closest('[data-go]'); if (go) { if (go.dataset.k) { setup = { k: +go.dataset.k, n: +go.dataset.n, keys: [], network: store.settings.network }; } show(go.dataset.go); } });
 // where you are, and the way back: Vaults › this vault › Send › Sign
-const APP_LEVEL = new Set(['setup', 'restore', 'settings', 'overview', 'places', 'place', 'entities', 'entity', 'allkeys']);
+const APP_LEVEL = new Set(['setup', 'restore', 'settings', 'overview', 'places', 'place', 'entities', 'entity', 'allkeys', 'security']);
 let keyFrom = null, entPage = null, placePage = null;
 const entityOf = (id) => (store.entities || []).find(e => e.id === id) || null;
 function paintCrumbs(name) {
   const trail = [];
   if (['setup', 'restore'].includes(name)) trail.push(['Vaults', store.vaults.length ? 'welcome' : null]);
-  else if (name === 'keys' && recPage.kind === 'key' && keyFrom === 'allkeys') trail.push(['Any Two Keys', null], ['Keys', 'allkeys']);
+  else if (name === 'keys' && recPage.kind === 'key' && keyFrom === 'allkeys') trail.push(['Security', 'security'], ['Keys', 'allkeys']);
   else if (!APP_LEVEL.has(name) && vault) {
     if (name !== 'home') trail.push([vault.name, 'home']);
     if (name === 'sign') trail.push(paintCrumbs.via === 'messages' ? ['Messages', 'messages'] : paintCrumbs.via === 'own' ? ['Coins', 'coins'] : ['Send', 'send']);
@@ -226,10 +234,11 @@ function paintCrumbs(name) {
     if ((name === 'coins' && recPage.kind === 'coin') || (name === 'addresses' && recPage.kind === 'addr')) trail.push([name === 'coins' ? 'Coins' : 'Addresses', name]);
     if (name === 'keys' && recPage.kind === 'key') trail.push(['Keys', 'keys']);
   }
-  if (APP_LEVEL.has(name)) trail.push(['Any Two Keys', null]);
+  if (['allkeys', 'places', 'place'].includes(name)) trail.push(['Security', 'security']);
+  else if (APP_LEVEL.has(name)) trail.push(['Any Two Keys', null]);
   if (name === 'entity') trail.push(['Entities', 'entities']);
-  if (name === 'place') trail.push(['Locations', 'places']);
-  const here = { home: '', send: 'Send', receive: 'Receive', backup: 'Backup', keys: recPage.kind === 'key' ? recPage.leaf : 'Keys', settings: 'App settings', places: 'Locations', entities: 'Entities', allkeys: 'Keys', entity: (entityOf(entPage) || {}).name || 'Entity', place: ((store.places || []).find(p => p.id === placePage) || {}).name || 'Location', own: ownState.kind === 'split' ? 'Split coin' : 'Combine coins', setup: 'New vault', restore: 'Restore', sign: 'Sign', messages: 'Messages', tx: name === 'tx' && vault && txView.txid ? txShort() : '', coins: recPage.kind === 'coin' ? recPage.leaf : '', addresses: recPage.kind === 'addr' ? recPage.leaf : '' }[name] || '';
+  if (name === 'place') trail.push(['Places', 'places']);
+  const here = { home: '', send: 'Send', receive: 'Receive', backup: 'Backup', keys: recPage.kind === 'key' ? recPage.leaf : 'Keys', settings: 'App settings', places: 'Places', security: 'Security', entities: 'Entities', allkeys: 'Keys', entity: (entityOf(entPage) || {}).name || 'Entity', place: ((store.places || []).find(p => p.id === placePage) || {}).name || 'Location', own: ownState.kind === 'split' ? 'Split coin' : 'Combine coins', setup: 'New vault', restore: 'Restore', sign: 'Sign', messages: 'Messages', tx: name === 'tx' && vault && txView.txid ? txShort() : '', coins: recPage.kind === 'coin' ? recPage.leaf : '', addresses: recPage.kind === 'addr' ? recPage.leaf : '' }[name] || '';
   const el = $('#crumbs'); el.hidden = !trail.length;
   // separators only BETWEEN crumbs: a screen with no name of its own (Home, Activity) used to end in a dangling ›
   const html = trail.map(([t, go]) => (go ? `<a tabindex="0" role="link" data-crumb="${go}">${esc(t)}</a>` : `<span>${esc(t)}</span>`)).join('<span class="sep">›</span>') + (here ? `<span class="sep sep-here">›</span><span class="here">${esc(here)}</span>` : '');
@@ -4867,7 +4876,7 @@ async function drawPlaceMap(box, p) {
 // the chips: every place named, the current one pressed; New location opens the form in `slot`; `pick(id)` records it
 function placeChips(current, slot, pick) {
   const wrap = document.createElement('div'); wrap.className = 'row'; wrap.style.cssText = 'gap:8px;align-items:center;flex-wrap:wrap';
-  wrap.innerHTML = `<span class="label" style="margin-right:2px">Kept at</span>${placesSorted().map(x => `<button type="button" class="vchip" data-place-pick="${esc(x.id)}" aria-pressed="${current === x.id ? 'true' : 'false'}">${esc(x.name)}</button>`).join('')}<button type="button" class="btn small" data-place-add>New location…</button>${current ? '<button type="button" class="linkish" data-place-clear style="margin-left:4px">Not recorded</button>' : ''}`;
+  wrap.innerHTML = `<span class="label" style="margin-right:2px">Kept at</span>${placesSorted().map(x => `<button type="button" class="vchip" data-place-pick="${esc(x.id)}" aria-pressed="${current === x.id ? 'true' : 'false'}">${esc(x.name)}</button>`).join('')}<button type="button" class="btn small" data-place-add>New place…</button>${current ? '<button type="button" class="linkish" data-place-clear style="margin-left:4px">Not recorded</button>' : ''}`;
   $$('[data-place-pick]', wrap).forEach(b => b.onclick = () => pick(b.getAttribute('aria-pressed') === 'true' ? null : b.dataset.placePick));
   wrap.querySelector('[data-place-add]').onclick = () => placeForm(slot, null, (saved) => pick(saved.id));
   const c = wrap.querySelector('[data-place-clear]'); if (c) c.onclick = () => pick(null);
@@ -4886,7 +4895,7 @@ function paintKeyPlace(pub) {
   body.appendChild(placeChips(p ? p.id : null, $('#key-place-form'), (id) => keyPlaceSet(pub, id)));
   if (p) {
     const links = document.createElement('div'); links.className = 'row'; links.style.gap = '14px';
-    links.innerHTML = '<button type="button" class="linkish" id="key-place-edit">Edit this place</button><button type="button" class="linkish" id="key-place-open">Open Locations</button>';
+    links.innerHTML = '<button type="button" class="linkish" id="key-place-edit">Edit this place</button><button type="button" class="linkish" id="key-place-open">Open Places</button>';
     body.appendChild(links);
     $('#key-place-edit').onclick = () => placeForm($('#key-place-form'), p, () => paintKeyPlace(pub));
     $('#key-place-open').onclick = () => show('places');
@@ -4972,7 +4981,7 @@ function renderPlace() {
   // the record card is one element the whole app shares: it goes home before this card is redrawn over it
   if (card.contains($('#tx-notes'))) recHome.appendChild($('#tx-notes'));
   if (!proofOpen()) { paintProofGate(card, 'This place', 'Where it is, and which keys are kept there.', renderPlace); return; }
-  if (!p) { card.innerHTML = '<div class="muted">That place is no longer here.</div><div class="row"><button class="btn small" type="button" data-go="places">All locations</button></div>'; return; }
+  if (!p) { card.innerHTML = '<div class="muted">That place is no longer here.</div><div class="row"><button class="btn small" type="button" data-go="places">All places</button></div>'; return; }
   const save = async (fields) => { try { store = await invoke('place_save', { id: p.id, name: p.name, note: p.note, place: p.place, lat: p.lat, lon: p.lon, ...fields }); if (vault) vault = store.vaults.find(x => x.name === vault.name) || vault; show('place'); } catch (e) { fail(e); } };   // show, not renderPlace: the title and the crumb carry the name
   // the keys kept here, one row per key, with every vault it signs for that keeps it here
   const here = new Map();
@@ -4981,7 +4990,7 @@ function renderPlace() {
   const keyArtOf = (k) => { const pub = k.pubkey, bare = /^0[23][0-9a-f]{64}$/i.test(pub), c = bare ? cards.find(x => x.pubkey === pub) : null, pf = bare ? packedForm(pub) : 0, dev = k.device && k.device !== 'card' && k.device !== 'yubikey' ? deviceOf(k.device) : null;
     return iconOf('key', pub) ? iconHtml('key', pub, 40, 'keys') : dev ? `<span class="devart">${dev.svg}</span>` : c ? keyArt(c.form || 3, !!c.nfc, 40) : pf ? keyArt(pf, !!(pf & 0x80), 40) : '<svg width="24" height="24"><use href="#ring"/></svg>'; };
   const keyRow = (k, sub, act) => `<div class="tp rowpick" data-open-key="${esc(k.pubkey)}" role="link" tabindex="0"><div class="tp-art" style="color:var(--ink)">${keyArtOf(k)}</div><div class="tp-what"><div class="tp-head"><b>${esc(k.name)}</b></div><div class="muted" style="font-size:13px">${sub}</div></div><div class="tp-act">${act}</div></div>`;
-  card.innerHTML = `<div class="txnav"><button class="btn small" type="button" data-go="places">‹ All locations</button><span class="muted">${esc(p.name)}</span><span></span></div>
+  card.innerHTML = `<div class="txnav"><button class="btn small" type="button" data-go="places">‹ All places</button><span class="muted">${esc(p.name)}</span><span></span></div>
     <div class="guide-row" style="align-items:stretch">${placeTile(p, 'place-map-' + esc(p.id))}<div class="guide-body">
       <div class="row" style="gap:10px;align-items:center;flex-wrap:nowrap">${iconHtml('place', p.id, 40, 'place', true)}<div class="cer-act-title name" id="place-name"><span class="name-text">${esc(p.name)}</span><button class="pencil" id="place-rename" title="Rename this place">${PEN}</button></div></div>
       <div id="place-addr" class="row" style="gap:8px;align-items:center;flex-wrap:nowrap"><span class="${p.place ? '' : 'muted'}" id="place-addr-text">${p.place ? esc(p.place) : 'No address — add one for the map'}</span><button class="pencil" id="place-addr-edit" title="Change the address">${PEN}</button></div>
@@ -5028,6 +5037,45 @@ function openKeyFromApp(pub) {
   keyFrom = 'allkeys'; vault = store.vaults.find(v => v.name === home.name) || home;
   show('keys'); openKeyCard(pub);
 }
+// ---------- Security: every vault's standing on one page, worst first, and what can be done about it ----------
+function renderSecurity() {
+  const open = proofOpen(), items = [];
+  const multi = store.vaults.filter(drillable);
+  for (const v of multi) { const d = drillState(v); if (!d.every) continue;   // "never ask" is the owner's answer; the table below still says when
+    if (d.never) items.push({ w: 3, text: `<b>${esc(v.name)}</b> has never been proved recoverable.`, btn: 'Run a drill', go: () => openVault(v.name, 'backup') });
+    else if (d.due) items.push({ w: 2, text: `<b>${esc(v.name)}</b> was last proved recoverable ${sats(d.days)} days ago.`, btn: 'Run a drill', go: () => openVault(v.name, 'backup') }); }
+  // one key that signs for several vaults: losing it, or its PIN, weakens all of them at once
+  const seen = new Map();
+  for (const v of store.vaults) if (v.keys.length > 1) for (const k of v.keys) { if (!k.pubkey) continue; const e = seen.get(k.pubkey) || { key: k, vaults: [] }; e.vaults.push(v.name); seen.set(k.pubkey, e); }
+  for (const e of seen.values()) if (e.vaults.length > 1) items.push({ w: 1, text: `The key <b>${esc(e.key.name)}</b> signs for ${sats(e.vaults.length)} vaults: ${e.vaults.map(esc).join(', ')}. Losing it weakens all of them at once.`, btn: 'Open the key', go: () => openKeyFromApp(e.key.pubkey) });
+  if (open) {
+    for (const p of placesSorted()) for (const h of placeHoldings(p.id)) if (h.alone) items.push({ w: 4, text: `<b>${esc(p.name)}</b> holds ${sats(h.keys.length)} keys of <b>${esc(h.vault.name)}</b>, which needs ${sats(h.vault.threshold)}: whoever gets into that one place can spend it.`, btn: 'Open the place', go: () => openPlace(p.id) });
+    const un = unplacedKeys(); if (un.length) items.push({ w: 1, text: `<b>${sats(un.length)} key${un.length === 1 ? ' has' : 's have'}</b> no place recorded, so nothing here says where to find ${un.length === 1 ? 'it' : 'them'}.`, btn: 'See the keys', go: () => show('allkeys') });
+  }
+  items.sort((a, b) => b.w - a.w);
+  const act = $('#sec-act');
+  act.innerHTML = `<div class="label">To act on</div>` + (items.length ? '<div class="tp-list" style="margin-top:0"></div>' : `<div class="muted" style="font-size:14px">${store.vaults.length ? 'Nothing to act on' + (open ? '.' : ' among what is shown.') : 'Nothing is held here yet.'}</div>`)
+    + (open || !store.vaults.some(v => v.keys.some(k => k.pubkey)) ? '' : `<div class="row" style="gap:12px;align-items:center;margin-top:10px;flex-wrap:wrap"><span class="muted" style="font-size:13.5px;max-width:560px">Whether one place alone could spend a vault, and which keys have no place recorded, are checked once you prove you are here.</span><button type="button" class="btn small" id="sec-prove">Prove you are here</button></div>`);
+  const list = act.querySelector('.tp-list');
+  for (const it of items) { const d = document.createElement('div'); d.className = 'tp'; d.innerHTML = `<div class="tp-what"><div>${it.text}</div></div><div class="tp-act"><button type="button" class="btn small">${esc(it.btn)}</button></div>`; d.querySelector('button').onclick = it.go; list.appendChild(d); }
+  const gate = $('#sec-gate'); if (open) gate.hidden = true;
+  const pv = $('#sec-prove'); if (pv) pv.onclick = () => { gate.hidden = false; paintProofGate(gate, 'Places and keys', 'Where each key is kept, and what each place holds.', renderSecurity); gate.scrollIntoView({ block: 'nearest' }); };
+  // every vault, worst first
+  const ents = store.entities || [], owner = (v) => (ents.find(e => e.id === v.entity) || {}).name || '';
+  const rows = store.vaults.map(v => { const can = drillable(v), d = can ? drillState(v) : null, own = v.keys.some(k => k.pubkey) && !(v.watch || v.spark || v.liquid || v.muun || v.statement || v.node || v.exchange);
+    const keys = !own ? 'none held here' : v.keys.length > 1 ? `any ${v.threshold} of ${v.keys.length}` : 'one key';
+    const proved = !can ? '\u2014' : d.never ? 'never' : drillWords(d).split(' \u00b7')[0];
+    const [w, state] = can && d.never ? [3, '<span class="warn">never rehearsed</span>'] : can && d.due ? [2, `<span class="warn">rehearsal due</span>`] : own && v.keys.length === 1 ? [1, 'one key: nothing else can sign'] : !own ? [-1, 'kept elsewhere'] : [0, 'in order'];
+    return { v, w, html: `<tr class="rowpick" tabindex="0" role="link" data-open-vault="${esc(v.name)}" data-to="${can ? 'backup' : own ? 'keys' : 'home'}"><td><b style="font-family:var(--display);font-weight:600">${esc(v.name)}</b></td><td class="muted">${esc(owner(v))}</td><td class="muted">${esc(kindShort(v))}</td><td>${keys}</td><td>${proved}</td><td class="muted" style="font-size:13px">${state}</td></tr>` }; }).sort((a, b) => b.w - a.w || a.v.name.localeCompare(b.v.name));
+  $('#sec-vaults').innerHTML = `<div class="label">Every vault</div>` + (rows.length ? `<table class="tbl" id="sec-table"><thead><tr><th>Vault</th><th>Owner</th><th>Kind</th><th>Keys</th><th>Proved recoverable</th><th></th></tr></thead><tbody>${rows.map(r => r.html).join('')}</tbody></table>` : '<div class="muted" style="font-size:14px">Nothing is held here yet.</div>');
+  $$('#sec-table [data-open-vault]').forEach(r => { const go = () => openVault(r.dataset.openVault, r.dataset.to); r.onclick = go; r.onkeydown = (e) => { if (e.key === 'Enter') go(); }; });
+  $('#sec-drill-every').value = String(store.settings.drill_days === undefined ? 90 : store.settings.drill_days);
+}
+$('#sec-drill-every').onchange = async () => {
+  const was = store.settings.drill_days === undefined ? 90 : store.settings.drill_days, said = $('#sec-drill-said');
+  const set = async (days) => { store = await invoke('drill_every', { days }); if (vault) vault = store.vaults.find(x => x.name === vault.name) || vault; paintDrillNudge(); renderSecurity(); };
+  try { await set(+$('#sec-drill-every').value); said.innerHTML = 'Saved. <button type="button" class="linkish" id="sec-drill-undo">Undo</button>'; $('#sec-drill-undo').onclick = async () => { try { await set(was); said.textContent = 'Put back.'; } catch (e) { fail(e); } }; } catch (e) { fail(e); }
+};
 function renderAllKeys() {
   const gate = $('#allkeys-gate'), main = $('#allkeys-main');
   if (!proofOpen()) { main.hidden = true; gate.hidden = false; paintProofGate(gate, 'Every key', 'Which keys there are, what each signs for, and where each is kept.', renderAllKeys); return; }
