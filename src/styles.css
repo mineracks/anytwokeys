@@ -985,3 +985,16 @@ table.act td .memo{display:block;font-size:12px;line-height:1.3;max-width:380px;
 #vault-find{margin:0 6px 4px;padding:6px 10px;border:1px solid var(--line);border-radius:6px;background:var(--ground);color:var(--ink);font:inherit;font-size:13px;min-width:0}
 #vault-tabs .vgroup{font-family:var(--display);font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);padding:8px 12px 2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #vault-tabs .vnone{font-size:13px;color:var(--muted);padding:6px 12px}
+
+/* the selected vault's screens, as tabs at the head of its page */
+#vtabs{border-bottom:1px solid var(--line);padding:0 32px;background:var(--ground)}
+#vtabs .vt-row{display:flex;align-items:center;justify-content:space-between;gap:16px}
+#vtabs .vt-tabs{display:flex;gap:4px;overflow-x:auto;min-width:0}
+#vtabs .vt-tabs button{appearance:none;background:none;border:0;border-bottom:3px solid transparent;padding:12px 12px 9px;font-family:var(--display);font-weight:600;font-size:14px;color:var(--muted);cursor:pointer;white-space:nowrap}
+#vtabs .vt-tabs button:hover{color:var(--ink)}
+#vtabs .vt-tabs button[aria-current="page"]{color:var(--ink);border-bottom-color:var(--gold)}
+#vtabs .vt-tabs button:focus-visible,#vtabs .vt-sub button:focus-visible{outline:3px solid var(--gold-soft);outline-offset:-3px}
+#vtabs .vt-act{display:flex;gap:8px;flex:0 0 auto;padding:6px 0}
+#vtabs .vt-sub{display:flex;gap:6px;padding:8px 0 10px}
+#vtabs .vt-sub button{appearance:none;border:1px solid var(--line);background:var(--panel);border-radius:999px;padding:4px 12px;font-family:var(--display);font-size:13px;font-weight:600;color:var(--muted);cursor:pointer}
+#vtabs .vt-sub button[aria-current="page"]{color:var(--ink);background:var(--gold-soft);border-color:var(--gold)}

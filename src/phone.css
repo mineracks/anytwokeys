@@ -133,3 +133,11 @@
 @media (hover:none){
   .lbl .pencil,.top .pencil,.pencil{color:var(--muted)}
 }
+/* a phone already has Send and Receive in its tab bar: the vault's tabs get the whole row, and scroll */
+@media (max-width:700px){
+  #vtabs{padding:0 8px}
+  #vtabs .vt-act{display:none}
+  #vtabs .vt-sub{padding:8px 8px 10px}
+  #back{margin-right:8px;padding-inline:10px}
+  #problems{top:calc(10px + env(safe-area-inset-top))}
+}

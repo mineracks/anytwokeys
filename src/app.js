@@ -104,6 +104,24 @@ function fail(e) {
 function problemsAge() { for (const p of [...$('#problems').children]) { if (p.dataset.nav) p.remove(); else p.dataset.nav = '1'; } }
 
 // ---------- screens ----------
+// ---------- the selected vault's screens, as tabs at the head of its page ----------
+// Which of them a vault has is decided where it always was (the rules in show() that hide the rail's own entries,
+// which are kept out of sight for that); the tabs are drawn from what those rules left.
+const VTABS = [['Summary', ['home'], [['home', 'Summary']]], ['Activity', ['activity', 'tx'], [['activity', 'Activity']]],
+  ['Coins', ['coins', 'addresses', 'own'], [['coins', 'Coins'], ['addresses', 'Addresses']]],
+  ['Keys', ['keys', 'backup'], [['keys', 'Keys'], ['backup', 'Backup']]],
+  ['More', ['vault', 'messages'], [['vault', 'Vault settings'], ['messages', 'Messages']]]];
+function paintVtabs(name) {
+  const box = $('#vtabs'), inV = !!vault && !APP_LEVEL.has(name); box.hidden = !inV; if (!inV) return;
+  const can = (go) => { const n = $(`#side-vault-items .nav[data-go="${go}"]`); return !!n && !n.hidden; };
+  let sub = '';
+  $('#vt-tabs').innerHTML = VTABS.map(([label, screens, subs]) => { const open = subs.filter(([go]) => can(go)); if (!open.length) return '';
+    const on = screens.includes(name);
+    if (on && open.length > 1) sub = open.map(([go, l]) => `<button type="button" data-go="${go}"${go === name || (go === 'coins' && name === 'own') ? ' aria-current="page"' : ''}>${l}</button>`).join('');
+    return `<button type="button" data-go="${open[0][0]}"${on ? ' aria-current="page"' : ''}>${open.length === 1 ? open[0][1] : label}</button>`; }).join('');
+  $('#vt-sub').innerHTML = sub; $('#vt-sub').hidden = !sub;
+  $('#vt-act').innerHTML = (can('send') ? `<button type="button" class="btn small${name === 'send' || name === 'sign' ? ' primary' : ''}" data-go="send">Send</button>` : '') + (can('receive') ? `<button type="button" class="btn small${name === 'receive' ? ' primary' : ''}" data-go="receive">Receive</button>` : '');
+}
 // ---------- the way back ----------
 // Every screen shown is remembered with what it was showing, so Back (and Escape) return to it. A screen redrawn in
 // place is not a step; a vault that has since been forgotten is skipped.
@@ -151,6 +169,7 @@ function show(name) {
   // Receive is real for a watched wallet of one key — those addresses ARE its own — but means nothing for Muun or Spark
   $$('.nav[data-go=receive], #s-home [data-go=receive]').forEach(n => { n.hidden = !!(vault && (vault.muun || vault.spark || vault.liquid || vault.statement || vault.node || vault.exchange)); });
   const inVault = vault && !APP_LEVEL.has(name);
+  paintVtabs(name);
   $$('#vault-tabs .nav').forEach(n => n.classList.toggle('on', !!inVault && n.dataset.vault === vault.name));
   $('#title').textContent = { overview: 'All vaults', home: vault ? vault.name : 'Vault', activity: 'Activity', send: 'Send', receive: 'Receive', coins: 'Coins', addresses: 'Addresses', vault: 'Vault settings', backup: 'Backup', keys: 'Keys', settings: 'App settings', places: 'Locations', entities: 'Entities', allkeys: 'Keys', setup: 'New vault · enrol keys', restore: 'Restore a vault', sign: 'Sign', messages: 'Messages' }[name] || '';
   $('#title-edit').hidden = !(name === 'home' && vault); $('#title-input').hidden = true; $('#title').hidden = false;
@@ -2930,7 +2949,57 @@ function renderHomeSummary() {
 // ---------- all vaults: the same view, of everything that has a price ----------
 // why a vault's history could not be read just now, in the words the person needs
 function lockedWhy(e) { const s = String(e); if (s.startsWith('SPARK_UNLOCK:')) return 'its key reader is locked — open the vault, plug the key in and unlock it'; if (/timed out|timeout|connect|refused|unreachable|dns/i.test(s)) return 'it could not be reached just now'; return s.replace(/^[A-Z_]+:\s*/, '').replace(/\.$/, ''); }
+// A vault in a word or two, as the rail says it.
+const kindShort = (v) => v.node ? 'Node' : v.statement ? 'Statement' : v.exchange ? 'Exchange' : v.spark ? (v.spark.authenticated ? 'Spark \u00b7 key reader' : 'Spark \u00b7 watched') : v.liquid ? (inSats(v) ? 'Liquid \u00b7 L-BTC' : 'Liquid \u00b7 ' + assetTicker(v)) : v.muun ? 'Muun \u00b7 watched' : v.watch ? 'Watched' : v.keys.length === 1 ? 'One key' : v.threshold + ' of ' + v.keys.length + ' keys';
+// can this vault be drilled at all: the same rule the drill button on Backup goes by
+const drillable = (v) => v.keys.length > 1 && !v.ext && !(v.watch || v.spark || v.liquid || v.muun || v.statement || v.node || v.exchange);
+const openVault = (name, screen) => { const v = store.vaults.find(x => x.name === name); if (!v) return; vault = v; rememberVault(v); paintNet(); show(screen || 'home'); };
+// What a vault holds, from what has been read of it: its own balance when it has been synced, else the sum of its rows.
+function heldBy(v) {
+  if (!inSats(v)) { const l = v.liquid, u = l && l.balances ? l.balances[l.asset] : undefined; return u === undefined ? null : { text: liquidAmount(l, l.asset, u), sats: null }; }
+  const f = txFacts[v.name];
+  const n = v._balance !== undefined && v._balance !== null ? v._balance : f && f.rows ? Math.round(Object.values(f.rows).reduce((a, r) => a + (r.net || 0), 0)) : null;
+  return n === null ? null : { text: sats(n) + ' sats', sats: n };
+}
+// ---------- Overview: what needs attention ----------
+async function paintAttention() {
+  const box = $('#ov-attention'); if (!box) return; const me = (paintAttention.seq = (paintAttention.seq || 0) + 1);
+  const items = [];
+  // a spend left waiting: asked of each vault only when the store holds one at all
+  if (store.last_psbt && !store.last_message) { for (const v of store.vaults) { let st = null; try { st = await invoke('spend_ceremony', { name: v.name }); } catch { break; } if (st && st.ours) { items.push({ text: `<b>${esc(v.name)}</b> has a payment waiting for signatures: ${st.have} of ${st.need}${st.ready ? ', ready to send' : ''}.`, btn: 'Continue signing', go: () => openVault(v.name, 'sign') }); break; } } }
+  if (me !== paintAttention.seq) return;
+  const props = (transferView.proposals || []);
+  if (props.length) { const names = [...new Set(props.flatMap(p => [p.pair.from, p.pair.to]))].filter(n => store.vaults.some(v => v.name === n)); items.push({ text: `<b>${sats(props.length)} possible transfer${props.length === 1 ? '' : 's'}</b> between your own vaults to confirm. Until then each side counts as a payment and a deposit.`, btn: 'Review', go: () => openVault(names[0], 'activity') }); }
+  for (const [n, why] of Object.entries(paintAttention.failed || {})) if (store.vaults.some(v => v.name === n)) items.push({ text: `<b>${esc(n)}</b> could not be read: ${esc(why)}.`, btn: 'Open it', go: () => openVault(n) });
+  for (const v of store.vaults.filter(drillable)) { const d = drillState(v); if (!d.every) continue;
+    if (d.never) items.push({ text: `<b>${esc(v.name)}</b> has never been proved recoverable.`, btn: 'Run a drill', go: () => openVault(v.name, 'backup') });
+    else if (d.due) items.push({ text: `<b>${esc(v.name)}</b> was last proved recoverable ${sats(d.days)} days ago.`, btn: 'Run a drill', go: () => openVault(v.name, 'backup') }); }
+  if (importSaid.now) for (const n of importSaid.now.names) if (store.vaults.some(v => v.name === n)) { items.push({ text: `<b>${esc(n)}</b> was just added. Check it is the right wallet.`, btn: 'Check it', go: () => openVault(n) }); break; }
+  box.innerHTML = `<div class="label">Needs attention</div>` + (items.length ? '<div class="tp-list" style="margin-top:0"></div>' : '<div class="muted" style="font-size:14px">Nothing needs attention.</div>');
+  const list = box.querySelector('.tp-list');
+  for (const it of items) { const d = document.createElement('div'); d.className = 'tp'; d.innerHTML = `<div class="tp-what"><div>${it.text}</div></div><div class="tp-act"><button type="button" class="btn small">${esc(it.btn)}</button></div>`; d.querySelector('button').onclick = it.go; list.appendChild(d); }
+}
+// ---------- Overview: every holding, under its owner ----------
+function paintHoldings(locked) {
+  const box = $('#ov-holdings'); if (!box) return;
+  const fiction = !!(profile && profile.class === 'fiction');
+  const ents = store.entities || [], known = (v) => v.entity && ents.some(e => e.id === v.entity);
+  const groups = store.vaults.some(known) ? [...ents.map(e => [e.name, store.vaults.filter(v => v.entity === e.id)]), ['No owner', store.vaults.filter(v => !known(v))]].filter(g => g[1].length) : [['', store.vaults]];
+  if (!store.vaults.length) { box.innerHTML = '<div class="label">Holdings</div><div class="muted" style="font-size:14px">Nothing is held here yet.</div><div class="row"><button class="btn primary" type="button" id="ov-add">Add a vault</button></div>'; $('#ov-add').onclick = showWelcome; return; }
+  const row = (v) => { const h = heldBy(v), f = txFacts[v.name], test = v.network !== 'mainnet' && !fiction, l = (locked || []).find(x => x.name === v.name);
+    const q = f && f.now && f.ccy && h && h.sats !== null && !test ? worth(h.sats, f.now, f.ccy) : '';
+    const state = l ? `<span class="warn">not read: ${esc(l.why)}</span>` : test ? 'test network \u00b7 not counted' : !h ? 'reading\u2026' : f && f.stale ? 'as last read' : '';
+    return `<tr class="rowpick" tabindex="0" role="link" data-open-vault="${esc(v.name)}"><td><b style="font-family:var(--display);font-weight:600">${esc(v.name)}</b></td><td class="muted">${esc(kindShort(v))}</td><td class="r" style="font-variant-numeric:tabular-nums">${h ? esc(h.text) : '\u2014'}</td><td class="r muted" style="font-variant-numeric:tabular-nums">${esc(q)}</td><td class="r muted" style="font-size:13px">${state}</td></tr>`; };
+  box.innerHTML = `<div class="label">Holdings</div><table class="tbl" id="ov-table"><thead><tr><th>Holding</th><th>Kind</th><th class="r">Balance</th><th class="r">Worth now</th><th class="r"></th></tr></thead><tbody>${groups.map(([t, vs]) => (t ? `<tr><td colspan="5" class="label" style="padding-top:14px;color:var(--gold)">${esc(t)}</td></tr>` : '') + vs.map(row).join('')).join('')}</tbody></table>`;
+  $$('#ov-table [data-open-vault]').forEach(r => { r.onclick = () => openVault(r.dataset.openVault); r.onkeydown = (e) => { if (e.key === 'Enter') openVault(r.dataset.openVault); }; });
+}
 function renderOverview() {
+  paintAttention(); paintHoldings();
+  // the holdings fill in once the figures above have read their vaults: the rest (test networks, vaults switched
+  // off) are read then, so no vault is asked for twice at once
+  const me = (renderOverview.seq = (renderOverview.seq || 0) + 1);
+  const ovFill = () => { if (me !== renderOverview.seq) return;
+    Promise.all(store.vaults.map(v => sumInput(v.name, true, true).then(() => null, e => ({ name: v.name, why: lockedWhy(e) })))).then(r => { if (me !== renderOverview.seq || !$('#s-overview').classList.contains('on')) return; const locked = r.filter(Boolean); paintAttention.failed = Object.fromEntries(locked.map(l => [l.name, l.why])); paintHoldings(locked); paintAttention(); }); };
   // in a fiction profile the made-up person's world is the real one: its signet vaults count as their holdings
   const fiction = !!(profile && profile.class === 'fiction');
   const main = store.vaults.filter(v => (fiction || v.network === 'mainnet') && hasPrice(v)), test = fiction ? [] : store.vaults.filter(v => v.network !== 'mainnet' && hasPrice(v));
@@ -2944,11 +3013,11 @@ function renderOverview() {
       b.onclick = () => { const set = new Set(off); set.has(v.name) ? set.delete(v.name) : set.add(v.name); sumSave('off', JSON.stringify([...set])); renderOverview(); }; chips.appendChild(b); }
   }
   $('#ov-note').textContent = test.length ? `Not counted: ${test.map(v => '“' + v.name + '”').join(', ')} — on a test network, whose coins are worth nothing and must never be added to real ones.` : '';
-  if (!main.length) { $('#ov-summary').innerHTML = '<div class="label">All vaults</div><div class="sum-empty">No vault on mainnet yet. Test-network vaults are never added into a total of real coins.</div>'; return; }
+  if (!main.length) { $('#ov-summary').innerHTML = '<div class="label">All vaults</div><div class="sum-empty">No vault on mainnet yet. Test-network vaults are never added into a total of real coins.</div>'; ovFill(); return; }
   paintIcons(chips);
   renderSummary($('#ov-summary'), names, { title: 'All vaults', chips: main.length > 1 ? chips : null,
     empty: names.length ? 'Nothing has arrived in these vaults yet.' : 'Every vault is switched off above. Switch one on to see it.',
-    extra: main.length > 1 ? 'Switch a vault off above to leave it out; a transfer from a vault that is switched off then counts as coming from outside.' : '' });
+    extra: main.length > 1 ? 'Switch a vault off above to leave it out; a transfer from a vault that is switched off then counts as coming from outside.' : '' }).then(ovFill, ovFill);
 }
 
 // ---------- a Lightning node the person runs ----------
