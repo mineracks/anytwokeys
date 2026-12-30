@@ -69,7 +69,9 @@
     jobs = newJobs; current = 0; traced = new Set();
     const box = document.querySelector('#metal'); box.hidden = false;
     // the panel lives on whichever screen asked for it, at the end of that screen's content
-    const screen = document.querySelector('.screen.on'); if (screen && box.parentElement !== screen) screen.appendChild(box);
+    // asked from the new-key walk, which covers every screen, it goes inside the walk: on a screen it would open behind it
+    const walk = document.querySelector('#keyinit'), inWalk = walk && !walk.hidden ? walk.querySelector('.ki-card') : null;
+    const screen = inWalk || document.querySelector('.screen.on'); if (screen && box.parentElement !== screen) screen.appendChild(box);
     $m('.cer-act-title').textContent = what;
     $m('#metal-say').textContent = 'Trace first: the head draws the design with the pen up, so you can see it land on the plate before anything is hammered.';
     paint(); findEngraver();

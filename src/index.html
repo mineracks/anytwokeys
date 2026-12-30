@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Any Two Keys</title>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;600;800&family=Source+Serif+4:opsz,wght@8..60,400;8..60,600&family=JetBrains+Mono:wght@400;600&display=swap">
+<link rel="stylesheet" href="vendor/fonts/fonts.css">
 <link rel="stylesheet" href="styles.css">
 <link rel="stylesheet" href="phone.css">
 </head>
@@ -144,7 +144,7 @@
         <div class="card"><div class="label">Actions</div><div class="row"><button class="btn primary" data-go="send" style="min-width:120px">Send</button><button class="btn" data-go="receive" style="min-width:120px">Receive</button><button class="btn" type="button" data-vault-report title="A printable report of this vault: its keys, figures, charts, coins and every transaction">Save as PDF</button><button class="btn" type="button" data-loss-report hidden title="Every row marked stolen or lost: the transaction, where the coins went, what they were worth and what they cost — for a police report and the capital-loss claim">Stolen and lost report</button><button class="btn" type="button" data-cgt-report title="Every disposal in a financial year — proceeds, cost, gain or loss, held over twelve months or not — with the year's totals the way a return wants them">CGT report</button><button class="btn" type="button" data-prov-report title="Who can link these coins to you: the share of the holding that is KYC, known, private or unclassified, each balance's reason, and the picture over time">Provenance report</button><button class="btn" type="button" data-funds-report title="Every coin held, oldest first: when it came, who can link it and why, how it arrived, what it was worth that day, and the papers kept with it — what a bank or an exchange asks for">Source of funds</button></div></div>
       </div>
       <div class="card" id="home-summary"></div>
-      <div class="row" id="drill-nudge" hidden style="gap:12px;align-items:center;padding:var(--s3) var(--s4);border:1px solid var(--line);border-radius:8px;background:var(--panel)"><span style="font-size:13px;flex-grow:1" id="drill-nudge-text"></span><button class="btn small" data-go="vault" id="drill-nudge-go">Run a drill</button><button class="btn small" type="button" id="drill-nudge-hide">Not now</button></div>
+      <div class="row" id="drill-nudge" hidden style="gap:12px;align-items:center;padding:var(--s3) var(--s4);border:1px solid var(--line);border-radius:8px;background:var(--panel)"><span style="font-size:13px;flex-grow:1" id="drill-nudge-text"></span><button class="btn small" data-go="backup" id="drill-nudge-go">Run a drill</button><button class="btn small" type="button" id="drill-nudge-hide">Not now</button></div>
       <div class="card"><div class="label">Activity</div><table class="act"><thead><tr><th>When</th><th>Transaction</th><th>Label</th><th class="r">Amount</th><th class="r">Status</th></tr></thead><tbody id="activity"><tr><td class="muted" colspan="5">nothing yet</td></tr></tbody></table><div class="muted" style="font-size:13px" id="activity-note" hidden></div><div class="row" id="activity-more-row" hidden style="margin-top:10px"><button class="btn small" data-go="activity" id="activity-more">See all transactions</button></div><div class="row actfoot"><span class="muted" style="font-size:13px;flex-grow:1" id="labels-out">Labels are this vault’s own notes on its addresses, coins and transactions (BIP 329, as Sparrow uses).</span><span class="btns"><button class="btn small" id="labels-sync" title="Pull and push this vault's labels with the label host">Sync</button><button class="btn small" id="labels-export">Export labels</button><button class="btn small" id="labels-import">Import labels</button></span></div></div>
       <div class="muted" style="font-size:13px" id="conn"></div>
     </section>
@@ -201,6 +201,7 @@
 
     <section id="s-addresses" class="screen">
       <div class="card" id="addr-detail" hidden></div>
+      <div class="card" id="addr-state" hidden><div class="muted" id="addr-state-text" role="status"></div><div class="row" id="addr-state-row" hidden><button class="btn small" type="button" id="addr-retry">Try again</button></div></div>
       <div class="card" id="addr-fixed" hidden><div class="label">One address</div><div class="muted" style="font-size:13px">This vault was made with a single fixed address rather than a fresh one per deposit, so there is no list to keep. Its address, and anything you want to record against it, are on Receive.</div><div class="row"><button class="btn small" data-go="receive">Open Receive</button></div></div>
       <div class="card" id="addr-card" hidden>
         <div id="addr-ctl"></div>

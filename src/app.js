@@ -76,6 +76,7 @@ function fail(e) { toast(String(e && e.message || e), 6000); console.error(e); }
 
 // ---------- screens ----------
 function show(name) {
+  if (name !== 'sign') { renderSign.sent = null; renderSign.failed = ''; }
   if (name !== 'restore' && $('#s-restore').classList.contains('on')) { seedClear(); if (sparkSelected || sparkBusy) sparkCancel().catch(() => {}); }
   // Restore entered from anywhere else starts clean: what the last restore read is not the next one's problem
   if (name === 'restore' && !$('#s-restore').classList.contains('on')) restoreFresh();
@@ -112,9 +113,9 @@ function show(name) {
   if (name !== 'sign') stopQr();
   if (name !== 'keys') hideDesc();
   if (name === 'home') { paintVaultCard(); renderHomeSummary(); syncIfStale(); labelsSync(); paintDrillNudge(); }   // the picture belongs to the vault being shown, not the one left behind
-  if (name === 'receive') drawAddress();
+  if (name === 'receive') { if (show.keepAddress) show.keepAddress = false; else drawAddress(); }   // an address chosen on its own page is not swapped for the next unused one
   if (name === 'activity') { if (vault && !vault._coins) sync(); else paintActivity(); }
-  if (name === 'addresses') { recPageClose('addr'); renderAddresses(); }
+  if (name === 'addresses') { recPageClose('addr'); renderAddresses(); if (vault && vault._rotating === undefined) sync().catch(() => {}).then(() => { if (!$('#s-addresses').classList.contains('on')) return; if (vault && vault._rotating === undefined) { $('#addr-state-text').textContent = 'This vault could not be read, so its addresses cannot be listed yet.'; $('#addr-state-row').hidden = false; } else renderAddresses(); }); }
   if (name === 'coins') { recPageClose('coin'); if (vault && !vault._coins) sync().then(() => Promise.resolve(renderAddresses()).then(renderCoins2)); else Promise.resolve(renderAddresses()).then(renderCoins2); }
   if (name === 'vault') renderVaultSettings();
   if (name === 'backup') { renderVaultSettings(); renderKeys(); }
@@ -194,7 +195,8 @@ function renderPull(dest) {
   const kind = (v) => v.exchange ? 'exchange account' : v.node ? 'node' : v.statement ? 'statement' : (v.network === 'mainnet' ? 'mainnet' : esc(v.network)) + (v.keys.length ? ' · ' + v.keys.length + (v.keys.length === 1 ? ' key' : ' keys') : '');
   const how = () => ($('#pull-how [aria-checked="true"]') || {}).dataset?.how || 'copy';
   const picked = new Set();
-  const paintBar = () => { const n = picked.size, verb = how() === 'copy' ? 'Copy' : 'Move'; $('#pull-bar').hidden = !n; $('#pull-count').textContent = `${n} vault${n === 1 ? '' : 's'}`; $('#pull-bar-say').textContent = how() === 'copy' ? `${profile.name} keeps ${n === 1 ? 'it' : 'them'}` : `${n === 1 ? 'it leaves' : 'they leave'} ${profile.name}`; $('#pull-go').textContent = `${verb} ${n === 1 ? 'it' : 'them'} to ${dest.name}`; };
+  let armed = false;   // a move takes vaults out of this profile: its button is pressed twice
+  const paintBar = () => { armed = false; const n = picked.size, verb = how() === 'copy' ? 'Copy' : 'Move'; $('#pull-bar').hidden = !n; $('#pull-count').textContent = `${n} vault${n === 1 ? '' : 's'}`; $('#pull-bar-say').textContent = how() === 'copy' ? `${profile.name} keeps ${n === 1 ? 'it' : 'them'}` : `${n === 1 ? 'it leaves' : 'they leave'} ${profile.name}`; $('#pull-go').textContent = `${verb} ${n === 1 ? 'it' : 'them'} to ${dest.name}`; };
   const paintRows = () => { $('#pull-list').innerHTML = store.vaults.map(v => `<div class="pr" role="option" aria-selected="${picked.has(v.name)}" data-pull="${esc(v.name)}" tabindex="0"><span><b>${esc(v.name)}</b><small>${kind(v)}</small></span><span class="tick" aria-hidden="true">✓</span></div>`).join('') || '<div class="muted" style="font-size:13px;padding:10px 14px">This profile holds no vault.</div>';
     const toggle = (r) => { const n = r.dataset.pull; if (picked.has(n)) picked.delete(n); else picked.add(n); r.setAttribute('aria-selected', String(picked.has(n))); paintBar(); };
     $$('#pull-list [data-pull]').forEach(r => { r.onclick = () => toggle(r); r.onkeydown = (e) => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); toggle(r); } }; });
@@ -202,9 +204,12 @@ function renderPull(dest) {
   $$('#pull-how button').forEach(b => b.onclick = () => { $$('#pull-how button').forEach(x => x.setAttribute('aria-checked', String(x === b))); $('#pull-how-say').textContent = b.dataset.how === 'copy' ? 'A copy leaves this profile exactly as it is; the other gets the same record under its own key.' : `A move takes the vaults out of ${profile.name}. They arrive in ${dest.name} whole.`; paintBar(); });
   $('#pull-all').onclick = () => { store.vaults.forEach(v => picked.add(v.name)); paintRows(); };
   $('#pull-none').onclick = () => { picked.clear(); paintRows(); };
-  $('#pull-go').onclick = async () => { if (!picked.size) return; $('#pull-go').disabled = true; let missing = 0;
+  $('#pull-go').onclick = async () => { if (!picked.size) return;
+    if (how() !== 'copy' && !armed) { const n = picked.size; armed = true; $('#pull-go').textContent = `Yes, move ${n === 1 ? 'it' : 'them'} out of ${profile.name}`; $('#pull-bar-say').textContent = `${n === 1 ? 'It' : 'They'} will no longer be in ${profile.name}. Press again to move.`; return; }
+    $('#pull-go').disabled = true; let missing = 0;
     try { for (const name of store.vaults.map(v => v.name).filter(n => picked.has(n))) { const st = await invoke('vault_move_start', { name, to: dest.id, keep: how() === 'copy' }); missing += st.missing.length; }
-      if (missing) toast(`${missing} attachment${missing === 1 ? ' was' : 's were'} not on this computer and stayed behind`, 8000);
+      // said after the reload that follows, where it can be read
+      if (missing) { try { sessionStorage.setItem('a2k-said', `${missing} attachment${missing === 1 ? ' was' : 's were'} not on this computer and stayed behind in ${profile.name}.`); } catch {} }
       await invoke('profile_open', { id: dest.id }); location.reload(); }
     catch (e) { fail(e); $('#pull-go').disabled = false; } };
   paintRows();
@@ -449,7 +454,7 @@ async function boot() {
   if (profilesView) {
     profile = profilesView.current || null;
     if (!profile) { const auto = profilesView.profiles.find(p => p.start && p.class !== 'private'); if (auto) { try { lockInfo = await invoke('profile_open', { id: auto.id }); profile = auto; } catch (e) { fail(e); } } }
-    if (!profile) { renderProfiles(profilesView); return; }
+    if (!profile) { renderProfiles(profilesView); let said = null; try { said = sessionStorage.getItem('a2k-open-failed'); sessionStorage.removeItem('a2k-open-failed'); } catch {} if (said) fail(said); return; }
   }
   await bootProfile();
 }
@@ -464,6 +469,7 @@ async function bootProfile() {
   if (profilesView && profile) { let cur = null; try { cur = (await invoke('profiles_list')).current; } catch {} if (!cur || cur.id !== profile.id) { location.reload(); return; } }
   store = await invoke('store_get');
   { let said = null; try { said = sessionStorage.getItem('a2k-open-failed'); sessionStorage.removeItem('a2k-open-failed'); } catch {} if (said) fail(said); }
+  { let said = null; try { said = sessionStorage.getItem('a2k-said'); sessionStorage.removeItem('a2k-said'); } catch {} if (said) toast(said, 12000); }
   try { osLocale = await invoke('device_locale'); } catch {}   // without it the language list and the clock still answer
   paintNet();
   // which vault was open last is remembered by its POSITION: the window's own storage is not sealed, and a vault's name says things
@@ -574,8 +580,10 @@ const txView = { txid: null, height: 0, seq: 0 };
 // The list of a vault's transactions, newest first, kept by vault NAME. It used to be read off `vault._history`, and the vault
 // object is replaced on every store re-read: the height came back 0 and a transaction confirmed days ago read "in the mempool".
 const txList = {};
-const txOrder = () => (txList[vault.name] || []);
-function openTx(txid) { const h = txOrder().find(x => x.txid === txid); txView.txid = txid; txView.height = h ? h.height : 0; show('tx'); }
+// The list ‹ › walks: the Activity screen's own, as filtered and sorted there, when the transaction was opened from it;
+// otherwise every transaction, newest first.
+const txOrder = (id = txView.txid) => { const all = txList[vault.name] || [], v = txView.viaAct && actView.last && actView.last.name === vault.name ? actView.last.hits : null; return v && v.some(x => x.txid === id) ? v : all; };
+function openTx(txid) { txView.viaAct = $('#s-activity').classList.contains('on') || ($('#s-tx').classList.contains('on') && !!txView.viaAct); const h = txOrder(txid).find(x => x.txid === txid); txView.txid = txid; txView.height = h ? h.height : 0; show('tx'); }
 function stepTx(by) { const l = txOrder(), i = l.findIndex(x => x.txid === txView.txid); if (i < 0 || !l[i + by]) return; clearTimeout(saveTxField.t); saveTxField('note'); openTx(l[i + by].txid); }
 // the transaction in a few words — date and amount — for the breadcrumb, which says WHERE you are; the title says
 // what you called it (the label), clamped by the stylesheet, the whole text on hover
@@ -1030,7 +1038,7 @@ $('#shot-take').onclick = async () => {
     v.hidden = true; cv.hidden = false; shot.taken = true; $('#shot-again').hidden = false; $('#shot-take').textContent = 'Keep it with this transaction'; return; }
   const name = recName(recKey()), key = recKey(); $('#shot-take').disabled = true;
   try { const blob = await new Promise(res => cv.toBlob(res, 'image/jpeg', 0.92)); const b64 = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.onerror = rej; r.readAsDataURL(blob); });
-    const r = await invoke('attach_bytes', { name, key, filename: 'photo ' + new Date().toISOString().slice(0, 16).replace('T', ' ').replace(':', '.') + '.jpg', base64: b64, keepOriginal: false }); shotClose(); attachDone(r, name); }
+    const r = await invoke('attach_bytes', { name, key, filename: 'photo ' + new Date().toISOString().slice(0, 16).replace('T', ' ').replace(':', '.') + '.jpg', base64: b64, keepOriginal: !stripOn() }); shotClose(); attachDone(r, name); }
   catch (e) { $('#shot-take').disabled = false; fail(e); }
 };
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('#shot-modal').classList.contains('on')) { e.stopPropagation(); shotClose(); } }, true);
@@ -1068,7 +1076,7 @@ document.addEventListener('paste', async (e) => {
   if (!onRec()) return; const item = [...(e.clipboardData ? e.clipboardData.items : [])].find(i => i.kind === 'file' && i.type.startsWith('image/')); if (!item) return;   // text pastes into the note as usual
   e.preventDefault(); const f = item.getAsFile(), name = vault.name;
   const b64 = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.onerror = rej; r.readAsDataURL(f); });
-  try { attachDone(await invoke('attach_bytes', { name, key: recKey(), filename: 'pasted ' + new Date().toISOString().slice(0, 16).replace('T', ' ').replace(':', '.') + '.png', base64: b64, keepOriginal: false }), name); } catch (err) { fail(err); }
+  try { attachDone(await invoke('attach_bytes', { name, key: recKey(), filename: 'pasted ' + new Date().toISOString().slice(0, 16).replace('T', ' ').replace(':', '.') + '.png', base64: b64, keepOriginal: !stripOn() }), name); } catch (err) { fail(err); }
 });
 
 $('#tx-chain').addEventListener('toggle', () => { try { localStorage.setItem('a2k-chain-open', $('#tx-chain').open ? '1' : '0'); } catch {} });
@@ -1208,7 +1216,8 @@ function transferText(f, id) {
 async function fillActivity(name, s) {
   const ccy = s.servers && vault.network === 'mainnet' ? fiatCcy() : '';
   let a; try { a = await invoke('vault_activity', { name, history: s.history.map(h => [h.txid, h.height]), ccy }); }
-  catch (e) { clearTimeout(fillLater.t); if (vault && vault.name === name) { $$('#activity .when, #activity .amt, #act-all .when, #act-all .amt').forEach(td => { if (td.textContent === '…') td.textContent = '—'; }); $('#activity-note').textContent = 'Dates and amounts could not be fetched: ' + e; $('#activity-note').hidden = false; } return; }
+  catch (e) { clearTimeout(fillLater.t); if (vault && vault.name === name) { $$('#activity .when, #activity .amt, #act-all .when, #act-all .amt').forEach(td => { if (td.textContent === '…') td.textContent = '—'; }); $('#activity-note').textContent = 'Dates and amounts could not be fetched: ' + e; $('#activity-note').hidden = false; fillActivity.failed = { name, text: 'Dates and amounts could not be fetched: ' + e }; if ($('#s-activity').classList.contains('on')) paintActivity(); } return; }
+  if (fillActivity.failed) { fillActivity.failed = null; if ($('#s-activity').classList.contains('on')) renderActScreen(); }
   if (!vault || vault.name !== name) return;
   keepActivity(name, a); txFacts[name].history=s.history.map(h=>[h.txid,h.height]); await refreshTransferLinks();
   if (!vault || vault.name !== name) return;
@@ -1269,7 +1278,7 @@ function paintVaultCard() {
   if (!vault) return;
   // a watched wallet has no keys HERE, so the card must not read as though it had ("2 of 0 keys sign")
   $('#vault-kind').textContent = vault.node ? `Node \u00b7 ${vault.node.kind === 'cln' ? 'Core Lightning' : 'LND'}` : vault.exchange ? `Exchange \u00b7 ${vault.exchange.provider}` : vault.statement ? 'Closed wallet \u00b7 from its statement' : vault.spark ? (vault.spark.authenticated ? 'Watched \u00b7 key reader' : 'Watched \u00b7 Spark') : vault.liquid ? `Watched \u00b7 Liquid ${inSats(vault) ? 'L-BTC' : assetTicker(vault)}` : vault.muun ? 'Watched' : vault.watch ? 'Watched \u00b7 one key' : vault.keys.length === 1 ? 'Single key' : `${vault.threshold} of ${vault.keys.length} keys sign`;
-  $('#vault-keys').textContent = vault.node ? `${esc(vault.node.alias)} \u00b7 on-chain ${sats(vault.node.onchain)} \u00b7 in channels ${sats(vault.node.channels)}${vault.node.pending ? ' \u00b7 pending ' + sats(vault.node.pending) : ''} \u00b7 read only` : vault.exchange ? `Read from ${vault.exchange.provider}\u2019s statements \u00b7 ${sats(vault.exchange.rows.length)} rows \u00b7 ${moneyExact(vault.exchange.fiat_now / 100, vault.exchange.ccy)} in cash there \u00b7 nothing here can be spent` : vault.statement ? `Read from the statement ${vault.statement.source} gave \u00b7 ${sats(vault.statement.rows.length)} rows \u00b7 nothing here can be spent` : vault.watch ? `From one exported key \u00b7 ${vault.watch.kinds.length > 1 ? 'every kind of address watched' : vault.watch.kinds[0]}` : vault.spark ? 'Told to us by Spark \u2014 these figures are not checked against the chain' : vault.liquid ? liquidKeysLine(vault.liquid) : vault.muun ? 'Its keys stay in Muun; this vault only reads the chain' : vault.keys.map(k => k.name).join(' · ');
+  $('#vault-keys').textContent = vault.node ? `${vault.node.alias} \u00b7 on-chain ${sats(vault.node.onchain)} \u00b7 in channels ${sats(vault.node.channels)}${vault.node.pending ? ' \u00b7 pending ' + sats(vault.node.pending) : ''} \u00b7 read only` : vault.exchange ? `Read from ${vault.exchange.provider}\u2019s statements \u00b7 ${sats(vault.exchange.rows.length)} rows \u00b7 ${moneyExact(vault.exchange.fiat_now / 100, vault.exchange.ccy)} in cash there \u00b7 nothing here can be spent` : vault.statement ? `Read from the statement ${vault.statement.source} gave \u00b7 ${sats(vault.statement.rows.length)} rows \u00b7 nothing here can be spent` : vault.watch ? `From one exported key \u00b7 ${vault.watch.kinds.length > 1 ? 'every kind of address watched' : vault.watch.kinds[0]}` : vault.spark ? 'Told to us by Spark \u2014 these figures are not checked against the chain' : vault.liquid ? liquidKeysLine(vault.liquid) : vault.muun ? 'Its keys stay in Muun; this vault only reads the chain' : vault.keys.map(k => k.name).join(' · ');
 }
 function paintSnap(s) {
   { const b = $('#scanbar'); if (b) b.hidden = true; }
@@ -1304,8 +1313,8 @@ function paintSnap(s) {
         const when = n.read_at ? new Date(n.read_at * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' }) : 'an earlier read';
         const retired = s.stale.startsWith('retired');
         $('#balance-sub').textContent = `${held} \u2014 as the node reported them on ${when}`;
-        $('#conn').textContent = retired ? `${esc(n.alias)} is retired \u00b7 its ledger as last read, ${when}${s.stale.length > 8 ? ` \u00b7 ${s.stale.slice(9)}` : ''}` : `${esc(n.alias)} did not answer \u00b7 showing its ledger as last read, ${when} \u00b7 ${s.stale}`;
-      } else { $('#balance-sub').textContent = `${held} \u2014 as the node reports them`; $('#conn').textContent = `Read from ${esc(n.alias)} with a read-only credential`; }
+        $('#conn').textContent = retired ? `${n.alias} is retired \u00b7 its ledger as last read, ${when}${s.stale.length > 8 ? ` \u00b7 ${s.stale.slice(9)}` : ''}` : `${n.alias} did not answer \u00b7 showing its ledger as last read, ${when} \u00b7 ${s.stale}`;
+      } else { $('#balance-sub').textContent = `${held} \u2014 as the node reports them`; $('#conn').textContent = `Read from ${n.alias} with a read-only credential`; }
     }
     if (vault.exchange) { const ex = vault.exchange; $('#balance-sub').textContent = `held at ${ex.provider}, ${ex.stated ? 'as its newest statement states' : 'as the rows add up'} \u2014 with ${moneyExact(ex.fiat_now / 100, ex.ccy)} in cash beside it${ex.agrees === false ? ' \u00b7 the running balance did not chain in every file' : ''}`; $('#conn').textContent = 'Off-chain \u00b7 the exchange\u2019s own statements, nothing on the chain to check them against'; }
     if (vault.statement) { $('#balance-sub').textContent = `closed wallet \u2014 the statement leaves ${sats(vault.statement.closes_at)} sats; its history is kept for the coins that left it`; $('#conn').textContent = 'Off-chain \u00b7 figures from the custodian\u2019s statement, nothing on the chain to check them against'; }
@@ -1430,12 +1439,15 @@ function renderActScreen() {
   const all = txList[vault.name] || [], q = ($('#act-find').value || '').trim().toLowerCase();
   listControls($('#act-ctl'), 'act', ACT_CTL, () => { actShown = ACT_PAGE; renderActScreen(); });
   const { hits, key } = actView(all, q), narrowed = q || listPref('act', 'show', 'all') !== 'all';
+  actView.last = { name: vault.name, hits };
   actFill($('#act-all'), hits.slice(0, actShown), key);
   $('#act-count').textContent = narrowed ? `${sats(hits.length)} of ${sats(all.length)}` : `${sats(all.length)} transaction${all.length === 1 ? '' : 's'}`;
   $('#act-more').hidden = hits.length <= actShown;
   $('#act-more').textContent = `Show ${sats(Math.min(ACT_PAGE, hits.length - actShown))} more`;
   $('#act-foot').textContent = narrowed && !hits.length ? (q ? 'Nothing here matches that. A label or a note you have written counts, as well as the id.' : 'Nothing of that kind here.')
+    : fillActivity.failed && fillActivity.failed.name === vault.name ? fillActivity.failed.text
     : `Showing ${sats(Math.min(actShown, hits.length))}. Amounts and dates arrive from the server a moment after the list.`;
+  $('#act-foot').classList.toggle('warn', !!(fillActivity.failed && fillActivity.failed.name === vault.name) && !(narrowed && !hits.length));
   if (vault.name) fillLater();
 }
 // the cells are filled a tick later, so a fetch that fails in between can cancel it and show dashes instead of stale figures
@@ -2189,7 +2201,7 @@ function recPageOpen(kind, id) {
     if (fr) fr.onclick = () => coinFreeze(id, true, ($('#coin-freeze-why') || {}).value || null);
     if (th) th.onclick = () => coinFreeze(id, false, null);
   }
-  else { $('#addr-show').onclick = () => { drawAddress(row); show('receive'); }; $('#addr-copy').onclick = () => navigator.clipboard.writeText(id).then(() => toast('Address copied')); }
+  else { $('#addr-show').onclick = () => { show.keepAddress = true; drawAddress(row); show('receive'); }; $('#addr-copy').onclick = () => navigator.clipboard.writeText(id).then(() => toast('Address copied')); }
   recPoint(kind, kind === 'coin' ? 'output:' + id : 'addr:' + id, $('#rec-slot'));
   paintCrumbs(kind === 'coin' ? 'coins' : 'addresses');
   const series = recSeries(H, ccy, now);
@@ -3668,7 +3680,15 @@ function sendFields() {
   const amount = +($('#send-amount').value.replace(/[^0-9]/g, '') || 0);
   return { to, all, amount, rate: feeRate() };
 }
+// What the Send form says, as one string: a built spend remembers it, so a later edit to the form is seen for what it is.
+const sendKey = () => { const f = sendFields(); return JSON.stringify([f.to, f.all, f.all ? 0 : f.amount, feeLevel, feeLevel === 'custom' ? f.rate : 0, [...coinPick].sort()]); };
+let sendStale = false;
+function sendUnbuild() { if (built && built.key) built = null; $('#build-btn').textContent = 'Build transaction'; $('#build-btn').onclick = buildSpend; }
 async function sendPreview() {
+  // Once a spend is built the Review shows that spend and nothing else. If the form still says what was built, the
+  // figures stay as they were at the build; if it has been edited, the form is no longer the built spend: say so, and
+  // the button builds again instead of going on to sign something the Review is not showing.
+  if (built && built.key) { if (sendKey() === built.key) return paintReview(); sendStale = true; sendUnbuild(); }
   const f = sendFields(), me = ++sendSeq;
   if (!vault || !f.to || (!f.all && !f.amount) || !f.rate) { sendPrev = null; sendPrevErr = ''; return paintReview(); }
   try {
@@ -3726,13 +3746,14 @@ function paintReview() {
       out += cycleTable({ title: 'When received', sub: k.from ? cycleSpan(k.from, k.to) : 'day not known here', mark: bm }, { title: 'Now', sub: cycleStale(nm) ? `as of ${cycleDay(nm.t)}` : '', mark: nm });
     }
     out += `<div class="field" style="margin-top:4px"><div class="label">What is this?</div><div class="pick tight" id="disposal-pick">
-      ${DISPOSALS.map(([v, n]) => `<div class="opt${v === disposalKind ? ' on' : ''}" data-kind="${v}">${n}</div>`).join('')}</div>
+      ${DISPOSALS.filter(([v]) => v !== 'stolen' && v !== 'lost').map(([v, n]) => `<div class="opt${v === disposalKind ? ' on' : ''}" data-kind="${v}">${n}</div>`).join('')}</div>
       <div class="muted" style="font-size:13px;margin-top:6px" id="disposal-note"></div></div>`;
     out += '</div>';
   }
   { const W = provWarn(ch.chosen, ours ? null : f.to); paintReview.block = W.block; out += provReady(paintReview) ? W.html : '<div class="muted" style="font-size:12.5px">Checking who can link these coins\u2026</div>';
     if (W.mix && W.mix.mixes && !f.all && !built) out += provOnlyLinks(ch, f); }
-  out += `<div class="muted" style="border-top:1px solid var(--line);padding-top:10px;font-size:13px">${built ? `Next: sign with ${vault.keys.length === 1 ? 'the key' : 'any ' + vault.threshold + ' of your ' + vault.keys.length + ' keys'}. Nothing is sent until you confirm after the last signature.` : 'Nothing is built yet: this is what it would do.'}</div></div>`;
+  if (sendStale && !(built && built.key)) out += `<div class="warn" style="border-top:1px solid var(--line);padding-top:10px;font-size:13px">The form has changed since the transaction was built. This is what the form would do now; the transaction waiting for signatures is unchanged. Build it again to sign this instead.</div>`;
+  out += `<div class="muted" style="border-top:1px solid var(--line);padding-top:10px;font-size:13px">${built && built.key ? `Next: sign with ${vault.keys.length === 1 ? 'the key' : 'any ' + vault.threshold + ' of your ' + vault.keys.length + ' keys'}. Nothing is sent until you confirm after the last signature.` : 'Nothing is built yet: this is what it would do.'}</div></div>`;
   box.innerHTML = out;
   provOnlyFees(box, ch, f);
   const note = $('#disposal-note');
@@ -3752,7 +3773,8 @@ document.addEventListener('click', (e) => {
   if (built && built.txid) invoke('disposal_set', { name: vault.name, txid: built.txid, kind: disposalKind }).then(st => { store = st; }).catch(fail);
 });
 
-$('#build-btn').onclick = async () => {
+$('#build-btn').onclick = buildSpend;
+async function buildSpend() {
   const to = $('#send-to').value.trim(), all = $('#send-all').checked, amount = +($('#send-amount').value.replace(/[^0-9]/g, '') || 0);
   if (!to) return toast('Enter a destination address');
   if (!all && !amount) return toast('Enter an amount in sats');
@@ -3760,15 +3782,23 @@ $('#build-btn').onclick = async () => {
   if (!rate) return toast('Give a fee rate in sats per virtual byte, or choose Slow, Medium or Fast');
   if (paintReview.block) return toast('This vault refuses to mix coins of different provenance. Change the coins, or the policy in Vault settings.', 6000);
   try {
-    built = await invoke('spend_build', { name: vault.name, to, amount, rate, sendAll: all, coins: [...coinPick] });
-    // the review is already showing this very spend (same selection, from wallet::select); keep it and say it is real now
-    await sendPreview();
+    const key = sendKey();
+    const b = await invoke('spend_build', { name: vault.name, to, amount, rate, sendAll: all, coins: [...coinPick] });
+    // the review shows this very spend (same selection, from wallet::select): fetched once more now, then held as it is
+    built = null; sendStale = false; await sendPreview();
+    built = b; built.key = key; paintReview();
     // a segwit transaction's id cannot change when it is signed, so what the person said this spend is can be
     // recorded against it now, before a single signature
     if (disposalKind) { try { store = await invoke('disposal_set', { name: vault.name, txid: built.txid, kind: disposalKind }); } catch (e) { fail(e); } }
     $('#build-btn').textContent = 'Sign with keys'; $('#build-btn').onclick = () => show('sign');
   } catch (e) { fail(e); }
-};
+}
+// the Send form back to empty, for after a spend has gone or been given up
+function sendReset() {
+  built = null; sendStale = false; coinPick.clear(); sendPrev = null; sendPrevErr = '';
+  $('#send-to').value = ''; $('#send-amount').value = ''; $('#send-amount').disabled = false; $('#send-all').checked = false;
+  $('#build-btn').textContent = 'Build transaction'; $('#build-btn').onclick = buildSpend;
+}
 
 // ---------- sign ----------
 const packedForm = (pub) => (store.forms || {})[pub] || 0;        // low 4 bits: form factor; top bit: NFC
@@ -3925,7 +3955,13 @@ async function renderSign() {
   let st = null; try { st = await invoke('spend_ceremony', { name: vault.name }); } catch {}
   if (!st || !st.ours) {
     for (const id of ['#ceremony', '#export-card', '#broadcast-card', '#message-card']) $(id).hidden = true; stopQr();
-    $('#nospend').hidden = false; $('#nospend-title').textContent = st ? 'That spend belongs to another vault' : 'No spend in progress';
+    $('#nospend').hidden = false;
+    // a spend that has just gone stays said here, with its id, until the person leaves the screen
+    const sent = renderSign.sent && renderSign.sent.vault === vault.name ? renderSign.sent : null;
+    { const b = $('#nospend .row button'); b.textContent = sent ? 'Back to the vault' : 'Go to Send'; b.dataset.go = sent ? 'home' : 'send'; }
+    if (sent) { $('#nospend-title').textContent = 'Sent'; const html = `${esc(sent.what)}<div style="margin-top:8px">Transaction <a href="#" data-tx="${esc(sent.txid)}" class="mono" style="overflow-wrap:anywhere">${esc(sent.txid)}</a></div><div style="margin-top:8px">It shows in Activity as soon as the server has seen it.</div>`; if ($('#nospend-text')._html !== html) { $('#nospend-text')._html = html; $('#nospend-text').innerHTML = html; } return; }
+    $('#nospend-text')._html = null;
+    $('#nospend-title').textContent = st ? 'That spend belongs to another vault' : 'No spend in progress';
     $('#nospend-text').textContent = st ? 'The transaction waiting for signatures spends a different vault\'s coins. Switch to that vault to carry on.' : 'Build one on the Send screen, or load a PSBT there.';
     return;
   }
@@ -3939,7 +3975,10 @@ async function renderSign() {
   $('#sign-progress').textContent = st.ready ? `${signed.join(' and ')} signed. Nothing has been sent yet.`
     : (signed.length ? `${signed.join(' and ')} ${signed.length === 1 ? 'has' : 'have'} signed. ` : '') + `${left === 1 ? 'One more key' : left + ' more keys'}${open.length > left ? ', any of ' : ': '}${open.join(', ')}.` + (st.inputs > 1 ? ` Each key signs all ${st.inputs} inputs${st.keys.some(k => isCard(packedForm(k.pubkey))) ? '' : ', one touch each'}.` : '');
   const out = st.pays.filter(p => !p.ours), back = st.pays.filter(p => p.ours).reduce((a, p) => a + p.sats, 0);
-  $('#sign-summary').textContent = (out.length ? 'Pays ' + out.map(p => `${sats(p.sats)} sats to ${p.address.slice(0, 12)}…${p.address.slice(-6)}`).join(', ') : 'Pays nothing outside this vault') + (back ? ` · ${sats(back)} back to this vault` : '') + ` · fee ${sats(st.fee)} sats`;
+  // every address in full: this line is the only place a key without a screen of its own has its payment shown
+  const paysHtml = (out.length ? out.map(p => `<div>Pays <b>${sats(p.sats)} sats</b> to <span class="mono" style="overflow-wrap:anywhere;-webkit-user-select:text;user-select:text">${esc(p.address)}</span></div>`).join('') : '<div>Pays nothing outside this vault</div>') + `<div>${back ? `${sats(back)} back to this vault · ` : ''}fee ${sats(st.fee)} sats</div>`;
+  if ($('#sign-summary')._html !== paysHtml) { $('#sign-summary')._html = paysHtml; $('#sign-summary').innerHTML = paysHtml; }
+  renderSign.what = (out.length ? out.map(p => `${sats(p.sats)} sats to ${p.address}`).join(', ') : 'Nothing left this vault') + ` · fee ${sats(st.fee)} sats`;
   const tiles = st.keys.map(k => {
     const waiting = renderSign.signing === k.pubkey;
     const cls = full(k) ? 'signed' : waiting ? 'touch' : k.signed ? 'part' : canSign(k) ? 'here' : st.ready ? 'spare' : '';
@@ -3952,11 +3991,15 @@ async function renderSign() {
   if (renderSign.tiles !== tiles) { renderSign.tiles = tiles; $('#cer-keys').innerHTML = tiles; }   // unchanged tiles keep their pulse running
   const staged = (await invoke('store_get')).last_message;
   paintCrumbs.via = staged ? 'messages' : 'send'; paintCrumbs('sign');
-  if (staged) { $('#sign-summary').innerHTML = `Message for <span class="mono">${staged.address.slice(0, 14)}…${staged.address.slice(-6)}</span>: “${staged.message.length > 60 ? staged.message.slice(0, 60) + '…' : staged.message}”`; $('#message-summary').textContent = `The proof for ${staged.address} is fully signed. Nothing is broadcast; the signature is text you can hand to whoever asked.`; }
+  if (staged) { $('#sign-summary')._html = null; $('#sign-summary').innerHTML = `Message for <span class="mono">${staged.address.slice(0, 14)}…${staged.address.slice(-6)}</span>: “${staged.message.length > 60 ? staged.message.slice(0, 60) + '…' : staged.message}”`; $('#message-summary').textContent = `The proof for ${staged.address} is fully signed. Nothing is broadcast; the signature is text you can hand to whoever asked.`; }
   $('#message-card').hidden = !(st.ready && staged);
   $('#broadcast-card').hidden = !st.ready || !!staged;
   $('#export-card').hidden = !!staged; $('#export-tx').hidden = !st.ready;
-  if (st.ready) { $('#sign-waiting').hidden = true; $('#act-row').hidden = false; $('#gsteps').hidden = true; $('#guide').hidden = true; $('#guide-toggle').textContent = ''; $('#sign-title').textContent = 'All signatures in'; $('#sign-text').textContent = staged ? 'Produce the signature below; nothing is broadcast.' : 'Nothing has been sent. Review the summary, then send it.'; $('#pin-field').hidden = true; $('#sign-warn').hidden = true; $('#sign-btn').disabled = true; $('#broadcast-text').textContent = `Broadcast to ${netName()} through the Electrum server.`; return; }
+  if (st.ready) { $('#sign-waiting').hidden = true; $('#act-row').hidden = false; $('#gsteps').hidden = true; $('#guide').hidden = true; $('#guide-toggle').textContent = ''; $('#sign-title').textContent = 'All signatures in'; $('#sign-text').textContent = staged ? 'Produce the signature below; nothing is broadcast.' : 'Nothing has been sent. Review the summary, then send it.'; $('#pin-field').hidden = true; $('#sign-warn').hidden = true; $('#sign-btn').disabled = true;
+    // what is about to go, said again beside the button that sends it; a failed try stays written here until the next one
+    const bHtml = (renderSign.failed ? `<div class="warn" role="alert" style="margin-bottom:10px"><b>Not sent.</b> ${esc(renderSign.failed)}<div style="margin-top:4px">The signed transaction is kept. Sending it again is safe: the same transaction cannot pay twice.</div></div>` : '') + paysHtml + `<div class="muted" style="margin-top:8px">Broadcast to ${esc(netName())} through the Electrum server. Once it is sent it cannot be taken back.</div>`;
+    if ($('#broadcast-text')._html !== bHtml) { $('#broadcast-text')._html = bHtml; $('#broadcast-text').innerHTML = bHtml; }
+    return; }
   // while a key is signing, the 2 s poll redraws the ring and tiles above but must not touch this part:
   // it used to flip "TOUCH THE KEY NOW" back to "plugged in" and re-arm the Sign button mid-signature
   if (renderSign.signing) return;
@@ -4115,15 +4158,16 @@ $('#psbt-paste-toggle').onclick = () => { $('#psbt-paste').hidden = !$('#psbt-pa
 $('#psbt-load').onclick = () => { const t = $('#psbt-text').value.trim(); if (!t) return toast('Paste the PSBT first'); loadPsbt(t); };
 $('#copy-psbt').onclick = async () => { try { const st = await invoke('store_get'); if (!st.last_psbt) return toast('No spend in progress'); await navigator.clipboard.writeText(st.last_psbt); toast('PSBT copied (base64)'); } catch (e) { fail(e); } };
 askTwice($('#staged-discard'), 'Discard the transaction that is waiting for signatures? Nothing has been sent; any signatures on it are lost.', 'Yes, discard it', async () => { await invoke('spend_discard'); built = null; location.reload(); });
-$('#sign-cancel').onclick = async () => { await invoke('spend_discard'); built = null; ownDone = null; coinPick.clear(); $('#build-btn').textContent = 'Build transaction'; $('#build-btn').onclick = null; show('send'); location.reload(); };
+askTwice($('#sign-cancel'), 'Cancel this spend? Nothing has been sent; any signatures on it are lost.', 'Yes, cancel it', async () => { await invoke('spend_discard'); ownDone = null; sendReset(); show('send'); location.reload(); });
 $('#broadcast-btn').onclick = async () => {
   $('#broadcast-btn').disabled = true;
   try { // who is being paid is read from the transaction itself, not from what the Send form remembered: a spend loaded from a file, or finished after a relaunch, counts too
     let dests = []; try { dests = (await invoke('spend_ceremony', { name: vault.name })).pays.filter(p => !p.ours).map(p => p.address.toLowerCase()); } catch {}
     const r = await invoke('spend_broadcast', { name: vault.name }); vault._stale = true; await ownLabels(r.txid); const paid = bookOf().find(c => dests.includes(c.address.toLowerCase()));
     if (paid) { try { store = await invoke('contact_used', { address: paid.address, network: vault.network }); if (!labelOf('tx:' + r.txid)) await invoke('label_set', { name: vault.name, key: 'tx:' + r.txid, label: 'to ' + paid.name }); } catch {} }
-    built = null; coinPick.clear(); toast('Sent. ' + r.txid.slice(0, 16) + '…', 8000); $('#broadcast-text').innerHTML = `Broadcast. <a href="#" data-tx="${r.txid}">${r.txid}</a>`; setTimeout(() => show('home'), 2500); }
-  catch (e) { fail(e); $('#broadcast-btn').disabled = false; }
+    // the form is emptied and the result stays on this screen until the person leaves it
+    sendReset(); renderSign.failed = ''; renderSign.sent = { vault: vault.name, txid: r.txid, what: renderSign.what || '' }; $('#broadcast-btn').disabled = false; renderSign(); }
+  catch (e) { console.error(e); renderSign.failed = String(e && e.message || e); $('#broadcast-btn').disabled = false; renderSign(); }
 };
 
 $('#message-finish').onclick = async () => {
@@ -4238,8 +4282,14 @@ $('#consolidate').onclick = () => {
 let addrAhead = 0;
 async function renderAddresses() {
   const card = $('#addr-card'); $('#addr-fixed').hidden = true;
+  // the screen says what it is doing while the list is read, and why when it could not be, rather than sit empty
+  const state = (text, retry) => { $('#addr-state').hidden = !text; $('#addr-state-text').textContent = text || ''; $('#addr-state-row').hidden = !retry; };
+  // until the vault has been read once it is not known whether it has one address or many
+  if (vault && vault._rotating === undefined) { card.hidden = true; return state('Reading this vault\u2026'); }
+  state('');
   // a vault with one fixed address has no list to show, but the screen must still say so rather than sit empty
   if (!vault || !vault._rotating) { card.hidden = true; $('#addr-fixed').hidden = !vault; return; }
+  if (card.hidden) state('Reading the addresses\u2026');
   try {
     const all = await invoke('vault_addresses', { name: vault.name, ahead: addrAhead });
     renderAddresses.rows = all;
@@ -4279,9 +4329,10 @@ async function renderAddresses() {
       }
     }
     $('#addr-gap').textContent = `Gap limit ${vault._gap || 20}: showing ${addrAhead} ahead of the next unused on each chain.`;
-    card.hidden = false;
-  } catch (e) { card.hidden = true; }
+    state(''); card.hidden = false;
+  } catch (e) { card.hidden = true; state('The addresses could not be read: ' + String(e && e.message || e), true); }
 }
+$('#addr-retry').onclick = () => show('addresses');
 $('#addr-more').onclick = () => { addrAhead = Math.min(addrAhead + 10, 200); renderAddresses(); };
 
 // ---------- messages ----------
@@ -4323,7 +4374,7 @@ $('#msg-vault-stage').onclick = async () => {
 $('#ver-btn').onclick = async () => {
   const out = $('#ver-out');
   try { const r = await invoke('message_verify', { address: $('#ver-addr').value, message: $('#ver-text').value, signature: $('#ver-sig').value }); out.innerHTML = r.ok ? `<span class="ok">✓ valid</span> · ${r.detail}` : `<span class="warn">✗ not valid</span> · ${r.detail}`; }
-  catch (e) { out.innerHTML = `<span class="warn">${String(e)}</span>`; }
+  catch (e) { out.innerHTML = `<span class="warn">${esc(String(e))}</span>`; }
 };
 
 $('#gap-save').onclick = async () => {
@@ -4670,6 +4721,7 @@ function paintProofGate(gate, title, words, onOpened) {
   gate.innerHTML = `<div class="label">${title}</div><div class="muted" style="font-size:13.5px;max-width:640px">${words} It is sealed on disk like everything else; putting it on a screen deserves a second look first.</div>
       ${presenceName() ? `<div class="row" style="margin-top:12px"><button class="btn primary" type="button" id="places-open-mac">Show it — ${presenceName()}</button></div>` : ''}
       ${here.length ? `<div class="muted" style="font-size:13px;margin-top:14px">${presenceName() ? 'Or with' : 'With'} any key kept here${here.every(c => isCard(c.form)) ? ' and its PIN' : ', its PIN and a touch'}:</div><div style="display:flex;flex-direction:column;gap:8px;margin-top:6px;max-width:640px">${here.map(c => `<form class="lock-key" data-reader="${esc(c.reader)}"><b>${esc((store.vaults.flatMap(v => v.keys).find(k => k.pubkey === c.pubkey) || {}).name || 'key')}<small>${inWords(c.form)} · ${esc(modelName(c.form, c.nfc))} ${esc(String(c.serial))}</small></b><input type="password" autocomplete="off" placeholder="Key PIN"><button class="btn" type="submit">Show it</button>${pinpadBtn(c)}</form>`).join('')}</div>` : ''}
+      ${!presenceName() && !here.length ? '<div class="muted" style="font-size:13.5px;margin-top:12px"><b>Plug in one of your keys to show it.</b> This computer has nothing else to prove you are here with; the key is asked for its PIN, and nothing is signed or sent.</div>' : ''}
       <div class="muted" id="places-open-note" aria-live="polite" style="margin-top:8px"></div>`;
   const opened = (until) => { keyCardOpenUntil = until * 1000; onOpened(); };
   const pm = gate.querySelector('#places-open-mac'); if (pm) pm.onclick = async () => { try { opened(await invoke('key_card_open', { name: null, reader: null, pin: null })); } catch (e) { gate.querySelector('#places-open-note').textContent = String(e); } };
@@ -5759,14 +5811,14 @@ async function readDescriptor(text) {
     $('#restore-card').innerHTML = `<div class="ok">Read: ${parsed.threshold} of ${parsed.keys.length} over card keys, checksum ok${parsed.rotating ? ', with a chain code (rotating addresses)' : ' (one fixed address)'}</div>
       <div class="mono muted" style="background:var(--ground);padding:12px;border-radius:6px;border:1px solid var(--line)">${parsed.descriptor}</div>
       <div style="display:flex;flex-direction:column;gap:8px">${parsed.keys.map((k, i) => `<div class="row" style="justify-content:space-between"><span class="mono">${k.slice(0, 16)}…</span><input data-kname="${i}" value="${names[i] || 'key ' + (i + 1)}" style="max-width:160px;padding:6px 10px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--ink)"><span class="${cards.some(c => c.pubkey === k) ? 'ok' : 'muted'}" style="font-size:13px">${cards.some(c => c.pubkey === k) ? 'plugged in' : 'not seen yet'}</span></div>`).join('')}</div>
-      <div class="muted" style="font-size:13px">First address on ${netName()}: <span class="mono">${parsed.address}</span>. The vault can be watched now; spending needs ${parsed.threshold} of these keys.</div>
+      <div class="muted" style="font-size:13px">First address on ${esc(store.settings.network)}: <span class="mono">${esc(parsed.address)}</span>. The vault can be watched now; spending needs ${parsed.threshold} of these keys.</div>
       <div class="field"><div class="label">Vault name</div><input id="restore-name" value="vault"></div>
       <button class="btn primary" id="restore-go">Restore this vault</button>`;
     $('#restore-go').onclick = async () => {
       try { vault = await invoke('vault_restore', { name: $('#restore-name').value.trim() || 'vault', text: parsed.descriptor, names: $$('[data-kname]').map(i => i.value.trim()) }); store = await invoke('store_get'); rememberVault(vault); stopCam(); toast('Vault restored'); paintNet(); show('home'); }
       catch (e) { fail(e); }
     };
-  } catch (e) { $('#restore-card').innerHTML = `<div class="warn">${e}</div>`; }
+  } catch (e) { $('#restore-card').innerHTML = `<div class="warn">${esc(String(e))}</div>`; }
 }
 
 // A wallet of extended keys — a SeedSigner multisig, Sparrow, Coldcard — read AS WRITTEN. Its keys are other
@@ -5776,7 +5828,7 @@ function readExtended(p) {
   $('#restore-card').innerHTML = `<div class="ok">Read: ${p.threshold} of ${p.keys.length}, ${esc(kind)}, over extended keys held by other signers \u2014 checksum ok, a fresh address for every deposit.</div>
     <div class="mono muted" style="background:var(--ground);padding:12px;border-radius:6px;border:1px solid var(--line);word-break:break-all;font-size:12px">${esc(p.descriptor)}</div>
     <div style="display:flex;flex-direction:column;gap:8px">${p.ext.map((k, i) => `<div class="row" style="justify-content:space-between;gap:10px;flex-wrap:wrap"><span><span class="mono">${esc(k.fingerprint)}</span> <span class="muted" style="font-size:12.5px">${esc(k.path)}</span></span><input data-kname="${i}" value="${esc('key ' + (i + 1) + ' \u00b7 ' + k.fingerprint)}" style="max-width:190px;padding:6px 10px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--ink)"><span class="muted" style="font-size:13px">signs on another device</span></div>`).join('')}</div>
-    <div class="muted" style="font-size:13px">First address on ${netName()}: <span class="mono">${esc(p.address)}</span>. Check it is the address your other wallet shows first. From now on this vault is watched here \u2014 balance, activity, coins, addresses \u2014 and a spend is built here and signed on its devices, by their codes or files.</div>
+    <div class="muted" style="font-size:13px">First address on ${esc(store.settings.network)}: <span class="mono">${esc(p.address)}</span>. Check it is the address your other wallet shows first. From now on this vault is watched here \u2014 balance, activity, coins, addresses \u2014 and a spend is built here and signed on its devices, by their codes or files.</div>
     <div class="field"><div class="label">Vault name</div><input id="restore-name" value="${esc(p.name || 'multisig')}"></div>
     <button class="btn primary" id="restore-go">Watch this vault</button>`;
   $('#restore-go').onclick = async () => {
@@ -5807,7 +5859,7 @@ function paintCoinsTab() {
   const on = coinsTab();
   $('#nav-coins').hidden = !on;
   $('#coins-switch').classList.toggle('on', on);
-  if (!on && $('#s-coins').classList.contains('on')) show('home');
+  // the switch hides the tab, not the screen: a link to one coin from a transaction or a search still opens it
 }
 // How a vault stands with its drills. `last` is the ISO date the drill wrote; days is how long ago.
 function drillState(v) {
@@ -5918,7 +5970,7 @@ function renderVaultSettings() {
     ? '<b>This vault has never been drilled.</b> Until it has, "the keys can recover it" is something you believe rather than something you have seen.'
     : `Last drill: <b>${esc(drillWords(ds))}</b> \u2014 ${ds.days === 0 ? 'today' : sats(ds.days) + ' day' + (ds.days === 1 ? '' : 's') + ' ago'}. ${ds.every ? (ds.due ? 'That is past the ' + sats(ds.every) + ' days you asked for.' : 'The next is due in ' + sats(ds.every - ds.days) + ' day' + (ds.every - ds.days === 1 ? '' : 's') + '.') : 'You have asked not to be reminded.'}`;
   $('#vs-drill-when').classList.toggle('warn', ds.due);
-  $('#vs-drill').hidden = single || !!vault.ext || !!(vault.watch || vault.spark || vault.liquid || vault.muun || vault.statement || vault.node);
+  $('#vs-drill').hidden = single || !!vault.ext || !!(vault.watch || vault.spark || vault.liquid || vault.muun || vault.statement || vault.node || vault.exchange);
   if (fixedCards(vault).length) { $('#vs-drill-when').classList.remove('warn'); $('#vs-drill-when').textContent = ''; $('#vs-drill-what').textContent = `To check this vault can be recovered: plug in each card \u2014 the Keys screen shows it plugged in only if it holds this vault\u2019s key; on each signing device, load its seed words and confirm it shows the fingerprint on the Keys screen; then load the wallet descriptor below into a wallet and confirm the first address matches this vault\u2019s.`; }
   else if (vault.ext) { $('#vs-drill-when').classList.remove('warn'); $('#vs-drill-when').textContent = ''; $('#vs-drill-what').textContent = `This vault's keys live on other devices, each from its own seed words, so there are no cards here to drill. To check it can be recovered: on each signing device, load its seed words and confirm it shows the fingerprint on this vault's Keys screen; then load the wallet descriptor below into it and confirm the first address matches this vault's.`; }
   else $('#vs-drill-what').textContent = single
@@ -6064,12 +6116,15 @@ function renderNodeCard() {
 $('#vs-node-retire').onclick = async () => {
   if (!vault || !vault.node) return;
   const retired = !vault.node.retired, why = $('#vs-node-why').value.trim(), empty = retired && $('#vs-node-empty').checked;
+  const b = $('#vs-node-retire');
+  if (retired && !b.dataset.armed) { b.dataset.armed = '1'; b.textContent = 'Yes, retire it'; $('#vs-node-note').textContent = empty ? 'It will no longer be read, and what it could not explain is booked as an unaccounted row dated today. Press again to retire it.' : 'It will no longer be read; its ledger is kept as last read. Press again to retire it.'; clearTimeout(b._t); b._t = setTimeout(() => { if (b.dataset.armed) { delete b.dataset.armed; b.textContent = b._label; $('#vs-node-note').textContent = ''; } }, 15000); return; }
+  clearTimeout(b._t); delete b.dataset.armed;
   try {
     store = await invoke('node_retire', { name: vault.name, retired, why, empty });
     vault = store.vaults.find(v => v.name === vault.name) || vault; vault._snap = null; vault._node = null;
     $('#vs-node-note').textContent = retired ? (empty ? 'Retired, holding nothing. Its ledger is kept, and what it could not explain is booked as an unaccounted row dated today.' : 'Retired. Its ledger is kept as last read.') : 'It will be read again on the next refresh.';
     renderVaultSettings(); paintVaultCard(); sync().catch(() => {});
-  } catch (e) { $('#vs-node-note').textContent = String(e); }
+  } catch (e) { b.textContent = b._label || b.textContent; $('#vs-node-note').textContent = String(e); }
 };
 
 $('#vs-node-csv').onclick = async () => {
@@ -6254,7 +6309,7 @@ $('#pc-start').onclick = () => pcSet({ start: !profile.start }); $('#pc-start').
 $('#pc-discreet').onclick = () => pcSet({ discreet: !profile.discreet }); $('#pc-discreet').onkeydown = (e) => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); pcSet({ discreet: !profile.discreet }); } };
 $('#pc-switch').onclick = closeProfile;
 askTwice($('#pc-delete'), 'Delete this profile and everything in it? Its key leaves the Keychain first, then its folder. Coins stay on the chain; every record here goes.', 'Delete it', async () => {
-  try { const id = profile.id; await invoke('profile_close'); await invoke('profile_delete', { id }); location.reload(); } catch (e) { fail(e); location.reload(); } });
+  try { const id = profile.id; await invoke('profile_close'); await invoke('profile_delete', { id }); location.reload(); } catch (e) { console.error(e); profileOpenFailed('The profile was not deleted: ' + String(e && e.message || e)); } });
 $('#net-pick').addEventListener('click', async (e) => { const o = e.target.closest('.opt'); if (!o) return; store = await invoke('settings_set', { network: o.dataset.net, custom: store.settings.custom, electrum: store.settings.electrum, explorer: store.settings.explorer }); toast('New vaults will use ' + o.dataset.net); renderSettings(); $('#welcome-net').textContent = store.settings.network; });
 $('#own-servers').onclick = async () => { store = await invoke('settings_set', { network: netName(), custom: !store.settings.custom, electrum: $('#c-electrum').value, explorer: $('#c-explorer').value }); renderSettings(); };
 $('#save-settings').onclick = async () => { try { store = await invoke('settings_set', { network: netName(), custom: true, electrum: $('#c-electrum').value, explorer: $('#c-explorer').value, prices: $('#c-prices').value, vss: $('#c-vss').value, spOracle: $('#c-sp').value }); renderSettings(); toast('Using your servers'); } catch (e) { fail(e); } };
@@ -6369,6 +6424,22 @@ window.__TAURI__.event.listen('vault-changed', (ev) => {
   window.addEventListener('mousemove', (e) => { if (!dragging) return; w = Math.min(max, Math.max(min, startW + e.clientX - startX)); document.documentElement.style.setProperty('--side', w + 'px'); });
   window.addEventListener('mouseup', () => { if (!dragging) return; dragging = false; d.classList.remove('dragging'); document.body.classList.remove('resizing'); try { localStorage.setItem('a2k-side', String(w)); } catch {} });
   d.addEventListener('dblclick', () => { w = 220; document.documentElement.style.setProperty('--side', '220px'); try { localStorage.setItem('a2k-side', '220'); } catch {} });
+})();
+
+// Every switch is one for the keyboard and a screen reader too: it can be reached, Space or Enter presses it, and what
+// it says of itself follows what it shows. The ones that already do this themselves are left to it.
+(function switches() {
+  const LABELS = { 'records-switch': 'Match coins against public records', 'offline-switch': 'Work offline', 'own-servers': 'Use the Any Two Keys servers' };
+  const KEYED = new Set(['coins-switch', 'records-switch', 'offline-switch', 'own-servers', 'loc-on', 'loc-exact']);
+  const say = (t) => t.setAttribute('aria-checked', t.classList.contains('on') ? 'true' : 'false');
+  const watch = new MutationObserver((ms) => { for (const m of ms) say(m.target); });
+  for (const t of $$('.toggle')) {
+    if (!t.hasAttribute('role')) t.setAttribute('role', 'switch');
+    if (!t.hasAttribute('tabindex')) t.tabIndex = 0;
+    if (!t.hasAttribute('aria-label') && LABELS[t.id]) t.setAttribute('aria-label', LABELS[t.id]);
+    say(t); watch.observe(t, { attributes: true, attributeFilter: ['class'] });
+    if (KEYED.has(t.id)) t.addEventListener('keydown', (e) => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); t.click(); } });
+  }
 })();
 
 boot();
