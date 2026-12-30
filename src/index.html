@@ -180,11 +180,11 @@
       <div class="card">
         <div class="row" style="justify-content:space-between;align-items:center;gap:12px">
           <div class="label">Every transaction</div>
-          <div class="row" style="gap:10px;align-items:center"><input id="act-find" placeholder="Find a label, a note or an id" autocomplete="off" spellcheck="false" style="max-width:280px" aria-label="Find a transaction"><span class="muted" style="font-size:13px" id="act-count"></span></div>
+          <div class="row" style="gap:10px;align-items:center"><input id="act-find" placeholder="Find a label, note, amount, date or id" autocomplete="off" spellcheck="false" style="max-width:280px" aria-label="Find a transaction"><span class="muted" style="font-size:13px" id="act-count"></span></div>
         </div>
         <div id="act-ctl"></div>
         <table class="act" style="margin-top:12px"><thead><tr><th>When</th><th>Transaction</th><th>Label</th><th class="r">Amount</th><th class="r">Status</th></tr></thead><tbody id="act-all"><tr><td class="muted" colspan="5">syncing…</td></tr></tbody></table>
-        <div class="row actfoot"><span class="muted" style="font-size:13px;flex-grow:1" id="act-foot"></span><button class="btn small" id="act-more" hidden>Show more</button></div>
+        <div class="row actfoot"><span class="muted" style="font-size:13px;flex-grow:1" id="act-foot"></span><button class="btn small" id="act-csv" type="button" hidden>Save these as CSV</button><button class="btn small" id="act-more" hidden>Show more</button></div>
       </div>
     </section>
 

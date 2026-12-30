@@ -1505,6 +1505,11 @@ function listControls(host, list, spec, onchange) {
   for (const s of spec) {
     const cur = listPref(list, s.key, s.def), item = document.createElement('div'); item.className = 'list-ctl-item';
     const name = document.createElement('span'); name.className = 'list-ctl-name'; name.textContent = s.label; item.appendChild(name);
+    if (s.as === 'select') {   // a choice of order or grouping is one list to open, not a row of buttons
+      const sel = document.createElement('select'); sel.className = 'list-ctl-sel'; sel.setAttribute('aria-label', s.label); sel.dataset.ctl = s.key;
+      for (const [k, n] of s.options) { const o = document.createElement('option'); o.value = k; o.textContent = n; o.selected = k === cur; sel.appendChild(o); }
+      sel.onchange = () => { listSave(list, s.key, sel.value); onchange(); }; item.appendChild(sel); host.appendChild(item); continue;
+    }
     const seg = document.createElement('div'); seg.className = 'seg'; seg.setAttribute('role', 'radiogroup'); seg.setAttribute('aria-label', s.label);
     for (const [k, n] of s.options) { const b = document.createElement('button'); b.type = 'button'; b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', k === cur ? 'true' : 'false'); b.dataset.ctl = s.key; b.dataset.val = k; b.textContent = n; b.onclick = () => { listSave(list, s.key, k); onchange(); }; seg.appendChild(b); }
     item.appendChild(seg); host.appendChild(item);
@@ -1517,9 +1522,9 @@ function groupRow(label, items, net, known, cols) {
   tr.innerHTML = `<td colspan="${cols}">${esc(label)}<span class="muted">${sum}</span></td>`; return tr;
 }
 const ACT_CTL = [
-  { key: 'show', label: 'Show', def: 'all', options: [['all', 'All'], ['in', 'In'], ['out', 'Out'], ['xfer', 'Transfers']] },
-  { key: 'sort', label: 'Sort', def: 'new', options: [['new', 'Newest'], ['old', 'Oldest'], ['big', 'Largest'], ['small', 'Smallest']] },
-  { key: 'group', label: 'Group', def: 'none', options: [['none', 'None'], ['month', 'Month'], ['year', 'Year'], ['kind', 'Kind']] },
+  { key: 'show', label: 'Show', def: 'all', options: [['all', 'All'], ['in', 'In'], ['out', 'Out'], ['xfer', 'Transfers'], ['bare', 'No label yet']] },
+  { key: 'sort', label: 'Order', def: 'new', as: 'select', options: [['new', 'Newest first'], ['old', 'Oldest first'], ['big', 'Largest first'], ['small', 'Smallest first']] },
+  { key: 'group', label: 'Group', def: 'none', as: 'select', options: [['none', 'Not grouped'], ['month', 'By month'], ['year', 'By year'], ['kind', 'By kind']] },
 ];
 const actNeedsFacts = () => listPref('act', 'show', 'all') !== 'all' || listPref('act', 'sort', 'new') !== 'new' || listPref('act', 'group', 'none') !== 'none';
 // what kind of row this is, in the words its Status column uses
@@ -1539,7 +1544,7 @@ function actView(all, q) {
   const f = txFacts[vault.name] || {}, rows = f.rows || {}, xf = f.transfers || {};
   const show = listPref('act', 'show', 'all'), sort = listPref('act', 'sort', 'new'), group = listPref('act', 'group', 'none');
   const xs = all.map((h, i) => ({ h, i, r: rows[h.txid] })).filter(x => actMatch(x.h, q))
-    .filter(x => show === 'all' || (show === 'in' && x.r?.net > 0) || (show === 'out' && x.r?.net < 0) || (show === 'xfer' && xf[x.h.txid]));
+    .filter(x => show === 'all' || (show === 'in' && x.r?.net > 0) || (show === 'out' && x.r?.net < 0) || (show === 'xfer' && xf[x.h.txid]) || (show === 'bare' && !labelOf('tx:' + x.h.txid)));
   const tk = (x) => x.r?.time ?? (x.h.height > 0 ? 0 : 9e12), big = (x) => x.r?.net == null ? -1 : Math.abs(x.r.net), small = (x) => x.r?.net == null ? Infinity : Math.abs(x.r.net);
   xs.sort({ new: (a, b) => (tk(b) - tk(a)) || (a.i - b.i), old: (a, b) => (tk(a) - tk(b)) || (b.i - a.i), big: (a, b) => (big(b) - big(a)) || (a.i - b.i), small: (a, b) => (small(a) - small(b)) || (a.i - b.i) }[sort]);
   const key = group === 'none' ? null : group === 'kind' ? (x) => actKind(x.h, f)
@@ -1549,7 +1554,13 @@ function actView(all, q) {
 function actMatch(h, q) {
   if (!q) return true;
   const k = 'tx:' + h.txid;
-  return (h.txid + ' ' + labelOf(k) + ' ' + ((vault.notes || {})[k] || '')).toLowerCase().includes(q);
+  if ((h.txid + ' ' + labelOf(k) + ' ' + ((vault.notes || {})[k] || '')).toLowerCase().includes(q)) return true;
+  // the amount, with or without its commas, and the date as the list writes it or as 2026-06-12
+  const r = txFacts[vault.name]?.rows?.[h.txid]; if (!r) return false;
+  const n = r.net == null ? '' : String(Math.abs(r.net)), d = r.time ? new Date(r.time * 1000) : null;
+  const digits = q.replace(/[,\s]/g, '');
+  if (n && /^\d{3,}$/.test(digits) && n.includes(digits)) return true;
+  return !!d && (d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) + ' ' + d.toLocaleDateString(undefined, { month: 'long' }) + ' ' + d.toISOString().slice(0, 10)).toLowerCase().includes(q);
 }
 function renderActScreen() {
   if (!vault) return;
@@ -1559,7 +1570,11 @@ function renderActScreen() {
   const { hits, key } = actView(all, q), narrowed = q || listPref('act', 'show', 'all') !== 'all';
   actView.last = { name: vault.name, hits };
   actFill($('#act-all'), hits.slice(0, actShown), key);
-  $('#act-count').textContent = narrowed ? `${sats(hits.length)} of ${sats(all.length)}` : `${sats(all.length)} transaction${all.length === 1 ? '' : 's'}`;
+  if (!all.length) $('#act-all').innerHTML = `<tr><td colspan="5" class="muted">${txList[vault.name] ? 'Nothing has been paid in or out of this vault yet. The first deposit will show here.' : 'Reading the vault\u2026'}</td></tr>`;
+  $('#act-csv').hidden = !hits.length; $('#act-csv').textContent = narrowed ? `Save these ${sats(hits.length)} as CSV` : 'Save as CSV';
+  $('#act-count').innerHTML = narrowed ? `${sats(hits.length)} of ${sats(all.length)} \u00b7 <button type="button" class="linkish" id="act-clear">Clear</button>` : '';
+  if (narrowed) $('#act-clear').onclick = () => { $('#act-find').value = ''; listSave('act', 'show', 'all'); actShown = ACT_PAGE; renderActScreen(); };
+  if (!narrowed) $('#act-count').textContent = narrowed ? `${sats(hits.length)} of ${sats(all.length)}` : `${sats(all.length)} transaction${all.length === 1 ? '' : 's'}`;
   $('#act-more').hidden = hits.length <= actShown;
   $('#act-more').textContent = `Show ${sats(Math.min(ACT_PAGE, hits.length - actShown))} more`;
   $('#act-foot').textContent = narrowed && !hits.length ? (q ? 'Nothing here matches that. A label or a note you have written counts, as well as the id.' : 'Nothing of that kind here.')
@@ -1614,6 +1629,21 @@ function paintFactRow(txid, r, facts) {
 }
 $('#act-find').addEventListener('input', () => { actShown = ACT_PAGE; renderActScreen(); });
 $('#act-more').onclick = () => { actShown += ACT_PAGE; renderActScreen(); };
+// The list exactly as it is filtered and ordered, every row of it and not only the ones on screen, as a file.
+function actCsv() {
+  const f = txFacts[vault.name] || {}, rows = f.rows || {}, q = (t) => '"' + String(t == null ? '' : t).replace(/"/g, '""') + '"';
+  const out = ['date_utc,id,label,note,sats,fee_sats,kind,' + (f.ccy ? 'worth_then_' + f.ccy.toLowerCase() : 'worth_then')];
+  for (const h of (actView.last && actView.last.name === vault.name ? actView.last.hits : [])) {
+    const r = rows[h.txid] || {}, k = 'tx:' + h.txid, quote = r.quote && r.net != null && inSats(vault) ? (Math.abs(r.net) / 1e8 * r.quote.price).toFixed(2) : '';
+    out.push([r.time ? new Date(r.time * 1000).toISOString().slice(0, 19).replace('T', ' ') : '', q(h.txid), q(labelOf(k)), q((vault.notes || {})[k] || ''), r.net == null ? '' : r.net, r.fee == null ? '' : r.fee, q(actKind(h, f)), quote].join(','));
+  }
+  return out.join('\n') + '\n';
+}
+$('#act-csv').onclick = async () => {
+  const n = actView.last ? actView.last.hits.length : 0;
+  try { const file = await invoke('activity_csv_save', { name: vault.name, csv: actCsv() }); $('#act-foot').classList.remove('warn'); $('#act-foot').textContent = `Saved ${sats(n)} row${n === 1 ? '' : 's'} to ${file}, as filtered and ordered here. Times are in UTC.`; }
+  catch (e) { if (String(e) !== 'cancelled') fail(e); }
+};
 
 // ---------- public keys and quantum computers (quantum.rs has the definition) ----------
 // Shor's algorithm finds a private key from its PUBLIC key; it does nothing to a hash. So a coin is marked by one
