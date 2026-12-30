@@ -105,7 +105,7 @@
   <input id="vault-find" type="search" placeholder="Find a vault" aria-label="Find a vault" autocomplete="off" spellcheck="false" hidden>
   <div id="vault-tabs" style="display:flex;flex-direction:column;gap:2px;margin-bottom:8px"></div>
   <div class="nav" id="nav-tap" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M7 9a7 7 0 0 1 10 0M9.5 12a3.6 3.6 0 0 1 5 0"/><rect x="8" y="14.5" width="8" height="6" rx="1.8"/></svg>Read a key by NFC</div>
-  <div class="nav" id="new-vault-nav" style="font-weight:400;color:var(--muted)"><span style="width:18px;text-align:center;font-weight:800">+</span>New vault…</div>
+  <div class="nav" id="new-vault-nav" style="font-weight:400;color:var(--muted)"><span style="width:18px;text-align:center;font-weight:800">+</span>Add a holding…</div>
   <!-- the selected vault's screens are tabs at the head of the vault page now; these stay, out of sight, as the one
        place that says which of them this kind of vault has -->
   <div id="side-vault-items" hidden>
@@ -434,6 +434,12 @@
     <section id="s-entity" class="screen">
       <div class="card" id="entity-card"></div>
       <div class="card" id="ent-summary"></div>
+    </section>
+
+    <section id="s-add" class="screen">
+      <div class="muted" style="font-size:15px;max-width:720px;margin-bottom:16px">What are you adding? Each choice says what this app will be able to do with it.</div>
+      <div class="addgrid" id="add-grid"></div>
+      <div class="muted" style="font-size:13.5px;margin-top:16px" id="add-foot"></div>
     </section>
 
     <section id="s-accounting" class="screen">

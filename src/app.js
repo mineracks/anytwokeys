@@ -157,7 +157,8 @@ function show(name) {
   if (name !== 'sign') { renderSign.sent = null; renderSign.failed = ''; }
   if (name !== 'restore' && $('#s-restore').classList.contains('on')) { seedClear(); if (sparkSelected || sparkBusy) sparkCancel().catch(() => {}); }
   // Restore entered from anywhere else starts clean: what the last restore read is not the next one's problem
-  if (name === 'restore' && !$('#s-restore').classList.contains('on')) restoreFresh();
+  if (name === 'restore' && !$('#s-restore').classList.contains('on')) { restoreFresh(); if (!addGo.pending) restoreTabsShow(null); }
+  addGo.pending = false;
   const first = ['setup', 'restore'].includes(name) && !vault;
   $('#welcome').hidden = true; $('#shell').hidden = false;
   $$('.screen').forEach(s => s.classList.toggle('on', s.id === 's-' + name));
@@ -178,7 +179,7 @@ function show(name) {
   const inVault = vault && !APP_LEVEL.has(name);
   paintVtabs(name);
   $$('#vault-tabs .nav').forEach(n => n.classList.toggle('on', !!inVault && n.dataset.vault === vault.name));
-  $('#title').textContent = { overview: 'All vaults', home: vault ? vault.name : 'Vault', activity: 'Activity', send: 'Send', receive: 'Receive', coins: 'Coins', addresses: 'Addresses', vault: 'Vault settings', backup: 'Backup', keys: 'Keys', settings: 'App settings', places: 'Places', security: 'Security', accounting: 'Accounting', entities: 'Entities', allkeys: 'Keys', setup: 'New vault · enrol keys', restore: 'Restore a vault', sign: 'Sign', messages: 'Messages' }[name] || '';
+  $('#title').textContent = { overview: 'All vaults', home: vault ? vault.name : 'Vault', activity: 'Activity', send: 'Send', receive: 'Receive', coins: 'Coins', addresses: 'Addresses', vault: 'Vault settings', backup: 'Backup', keys: 'Keys', settings: 'App settings', places: 'Places', security: 'Security', accounting: 'Accounting', add: 'Add a holding', entities: 'Entities', allkeys: 'Keys', setup: 'New vault · enrol keys', restore: addGo.title || 'Restore a vault', sign: 'Sign', messages: 'Messages' }[name] || '';
   $('#title-edit').hidden = !(name === 'home' && vault); $('#title-input').hidden = true; $('#title').hidden = false;
   if (name === 'own') $('#title').textContent = ownState.kind === 'split' ? 'Split coin' : 'Combine coins';
   if (name === 'entity') $('#title').textContent = (entityOf(entPage) || {}).name || 'Entity';
@@ -214,18 +215,19 @@ function show(name) {
   if (name === 'allkeys') renderAllKeys();
   if (name === 'security') renderSecurity();
   if (name === 'accounting') renderAccounting();
+  if (name === 'add') renderAdd();
   if (name === 'own') renderOwn();
   if (name === 'sign') renderSign();
   void first;
 }
 document.addEventListener('click', (e) => { const go = e.target.closest('[data-go]'); if (go) { if (go.dataset.k) { setup = { k: +go.dataset.k, n: +go.dataset.n, keys: [], network: store.settings.network }; } show(go.dataset.go); } });
 // where you are, and the way back: Vaults › this vault › Send › Sign
-const APP_LEVEL = new Set(['setup', 'restore', 'settings', 'overview', 'places', 'place', 'entities', 'entity', 'allkeys', 'security', 'accounting']);
+const APP_LEVEL = new Set(['setup', 'restore', 'settings', 'overview', 'places', 'place', 'entities', 'entity', 'allkeys', 'security', 'accounting', 'add']);
 let keyFrom = null, entPage = null, placePage = null;
 const entityOf = (id) => (store.entities || []).find(e => e.id === id) || null;
 function paintCrumbs(name) {
   const trail = [];
-  if (['setup', 'restore'].includes(name)) trail.push(['Vaults', store.vaults.length ? 'welcome' : null]);
+  if (['setup', 'restore'].includes(name)) trail.push(store.vaults.length ? ['Add a holding', 'add'] : ['Vaults', null]);
   else if (name === 'keys' && recPage.kind === 'key' && keyFrom === 'allkeys') trail.push(['Security', 'security'], ['Keys', 'allkeys']);
   else if (!APP_LEVEL.has(name) && vault) {
     if (name !== 'home') trail.push([vault.name, 'home']);
@@ -239,7 +241,7 @@ function paintCrumbs(name) {
   else if (APP_LEVEL.has(name)) trail.push(['Any Two Keys', null]);
   if (name === 'entity') trail.push(['Entities', 'entities']);
   if (name === 'place') trail.push(['Places', 'places']);
-  const here = { home: '', send: 'Send', receive: 'Receive', backup: 'Backup', keys: recPage.kind === 'key' ? recPage.leaf : 'Keys', settings: 'App settings', places: 'Places', security: 'Security', accounting: 'Accounting', entities: 'Entities', allkeys: 'Keys', entity: (entityOf(entPage) || {}).name || 'Entity', place: ((store.places || []).find(p => p.id === placePage) || {}).name || 'Location', own: ownState.kind === 'split' ? 'Split coin' : 'Combine coins', setup: 'New vault', restore: 'Restore', sign: 'Sign', messages: 'Messages', tx: name === 'tx' && vault && txView.txid ? txShort() : '', coins: recPage.kind === 'coin' ? recPage.leaf : '', addresses: recPage.kind === 'addr' ? recPage.leaf : '' }[name] || '';
+  const here = { home: '', send: 'Send', receive: 'Receive', backup: 'Backup', keys: recPage.kind === 'key' ? recPage.leaf : 'Keys', settings: 'App settings', places: 'Places', security: 'Security', accounting: 'Accounting', add: 'Add a holding', entities: 'Entities', allkeys: 'Keys', entity: (entityOf(entPage) || {}).name || 'Entity', place: ((store.places || []).find(p => p.id === placePage) || {}).name || 'Location', own: ownState.kind === 'split' ? 'Split coin' : 'Combine coins', setup: 'New vault', restore: 'Restore', sign: 'Sign', messages: 'Messages', tx: name === 'tx' && vault && txView.txid ? txShort() : '', coins: recPage.kind === 'coin' ? recPage.leaf : '', addresses: recPage.kind === 'addr' ? recPage.leaf : '' }[name] || '';
   const el = $('#crumbs'); el.hidden = !trail.length;
   // separators only BETWEEN crumbs: a screen with no name of its own (Home, Activity) used to end in a dangling ›
   const html = trail.map(([t, go]) => (go ? `<a tabindex="0" role="link" data-crumb="${go}">${esc(t)}</a>` : `<span>${esc(t)}</span>`)).join('<span class="sep">›</span>') + (here ? `<span class="sep sep-here">›</span><span class="here">${esc(here)}</span>` : '');
@@ -298,7 +300,7 @@ function renderPull(dest) {
   paintRows();
   $('#pull-cancel').onclick = async () => { try { sessionStorage.removeItem('a2k-pull-to'); } catch {} try { await invoke('profile_open', { id: dest.id }); } catch (e) { return fail(e); } location.reload(); };
 }
-$('#new-vault-nav').onclick = showWelcome;
+$('#new-vault-nav').onclick = () => { if (store.vaults.length) show('add'); else showWelcome(); };
 $('#welcome-back').onclick = () => { if (vault) show('home'); };
 
 function netName() { return vault ? vault.network : store.settings.network; }
@@ -5907,6 +5909,33 @@ function restoreRoom() { const g = $('#restore-grid'); if (g) g.classList.toggle
 const restoreObserver = new MutationObserver(restoreRoom);
 $('#restore-card') && restoreObserver.observe($('#restore-card'), { childList: true, subtree: true });
 $$('.tabs div').forEach(t => t.onclick = () => restoreTab(t.dataset.tab));
+// ---------- Add a holding: asked first what is being added; each answer opens the way in that fits it ----------
+// The ways in themselves are the ones that were always here (the new-vault walk, and the nine tabs of Restore); a
+// choice shows only the tabs that belong to it, so a person bringing back a vault is not shown exchange statements.
+const RESTORE_TABS = ['keys', 'scan', 'paste', 'muun', 'spark', 'liquid', 'statement', 'exchange', 'node'];
+function restoreTabsShow(list) {
+  addGo.title = list ? addGo.title : '';
+  $$('#s-restore .tabs div').forEach(t => { t.hidden = !!list && !list.includes(t.dataset.tab); });
+  $('#s-restore .tabs').hidden = !!list && list.length < 2;
+}
+function addGo(title, tabs) { addGo.title = title; addGo.pending = true; show('restore'); restoreTabsShow(tabs); addGo.title = title; restoreTab(tabs[0]); $('#title').textContent = title; paintCrumbs('restore'); }
+const ADD_WAYS = [
+  { id: 'vault', head: 'A new vault with several keys', say: 'Coins held by any two of three of your security keys, or another number you choose.', will: 'This app will receive, send and back it up.', btn: 'Start', go: () => { setup = { k: 2, n: 3, keys: [], network: store.settings.network }; show('setup'); } },
+  { id: 'single', head: 'A new wallet on one key', say: 'One key signs alone. If it is lost, damaged or wiped, the coins are gone.', will: 'This app will receive and send. No backup is possible.', warn: true, btn: 'Continue', go: () => $('#single-btn').click() },
+  { id: 'back', head: 'A vault I already have', say: 'Bring it back from its keys, its printed sheet, or its recovery line.', will: 'This app will do everything it did before.', btn: 'Bring it back', go: () => addGo('Bring back a vault', ['keys', 'scan', 'paste']) },
+  { id: 'watch', head: 'A wallet kept in another app', say: 'Muun, Spark or Liquid. The other app keeps the keys and does the paying.', will: 'This app will show its balance and history. It will not be able to send.', btn: 'Watch it', go: () => addGo('Watch a wallet', ['muun', 'spark', 'liquid']) },
+  { id: 'node', head: 'A Lightning node', say: 'Your own LND or Core Lightning node, read with a pass that cannot pay.', will: 'This app will show its balance and history. It will not be able to send.', btn: 'Add the node', go: () => addGo('Add a Lightning node', ['node']) },
+  { id: 'exchange', head: 'An exchange account or a statement', say: 'A file of trades or payments saved from an exchange or a service.', will: 'This app will keep its history for the accounts. It reads the file and nothing else.', btn: 'Add from a file', go: () => addGo('Add from a statement', ['statement', 'exchange']) },
+];
+function renderAdd() {
+  const grid = $('#add-grid'); grid.innerHTML = '';
+  for (const w of ADD_WAYS) { const c = document.createElement('div'); c.className = 'card addway'; c.dataset.way = w.id;
+    c.innerHTML = `<div class="addhead">${esc(w.head)}</div><div class="${w.warn ? 'warn' : 'muted'}" style="font-size:14px">${esc(w.say)}</div><div style="font-size:13.5px;flex-grow:1">${esc(w.will)}</div><button type="button" class="btn${w.id === 'vault' ? ' primary' : ''}">${esc(w.btn)}</button>`;
+    c.querySelector('button').onclick = w.go; grid.appendChild(c); }
+  const others = !!(profile && profilesView && profilesView.profiles.some(p => p.id !== profile.id));
+  $('#add-foot').innerHTML = `New vaults are made on <b>${esc(store.settings.network === 'mainnet' ? 'the main network (real bitcoin)' : store.settings.network + ' (practice coins)')}</b>; change that in App settings.${others ? ' <button type="button" class="linkish" id="add-pull">Or bring a vault across from another profile\u2026</button>' : ''}`;
+  const pull = $('#add-pull'); if (pull) pull.onclick = showWelcome;
+}
 // ---------- a Spark wallet, watched ----------
 // Wallet of Satoshi and anything else on Spark. Its address alone reads it: the operators answer balance and
 // transfer questions without authentication unless that wallet turned privacy on. Nothing here can spend it, and
