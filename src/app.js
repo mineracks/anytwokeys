@@ -89,10 +89,46 @@ const cameraDenied = () => document.body.classList.contains('android') ? 'This p
   : document.body.classList.contains('ios') ? 'This iPhone is not letting Any Two Keys use the camera: allow it in Settings \u203a Any Two Keys \u203a Camera.'
   : 'macOS is not letting Any Two Keys use the camera: allow it in System Settings \u203a Privacy & Security \u203a Camera.';
 function toast(t, ms = 3500) { const el = $('#toast'); el.textContent = t; el.classList.add('on'); clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove('on'), ms); }
-function fail(e) { toast(String(e && e.message || e), 6000); console.error(e); }
+// Something went wrong: it is written at the top of the window and stays there until it is put away, or until the
+// person has moved on twice. It sits above the lock, the curtain and the new-key walk, where a toast was never seen.
+function fail(e) {
+  const text = String(e && e.message || e); console.error(e);
+  const box = $('#problems'); if (!box) return toast(text, 6000);
+  $('#toast').textContent = text;   // the last thing said, for whatever reads it there; not shown
+  for (const p of box.children) if (p.dataset.text === text) { p.dataset.nav = ''; return; }
+  const el = document.createElement('div'); el.className = 'problem'; el.setAttribute('role', 'alert'); el.dataset.text = text;
+  el.innerHTML = `<span>${esc(text)}</span><button type="button" class="linkish">Dismiss</button>`;
+  el.querySelector('button').onclick = () => el.remove();
+  box.appendChild(el); while (box.children.length > 3) box.firstChild.remove();
+}
+function problemsAge() { for (const p of [...$('#problems').children]) { if (p.dataset.nav) p.remove(); else p.dataset.nav = '1'; } }
 
 // ---------- screens ----------
+// ---------- the way back ----------
+// Every screen shown is remembered with what it was showing, so Back (and Escape) return to it. A screen redrawn in
+// place is not a step; a vault that has since been forgotten is skipped.
+const trail = [];
+const whereNow = (name) => ({ name, vault: vault ? vault.name : null, tx: name === 'tx' ? txView.txid : null, txh: txView.height, viaAct: !!txView.viaAct, ent: name === 'entity' ? entPage : null, place: name === 'place' ? placePage : null });
+const sameWhere = (a, b) => a && b && a.name === b.name && a.vault === b.vault && a.tx === b.tx && a.ent === b.ent && a.place === b.place;
+function goBack() {
+  while (trail.length) {
+    const w = trail.pop();
+    if (w.vault && !store.vaults.some(v => v.name === w.vault)) continue;
+    const changed = !!w.vault && (vault ? vault.name : null) !== w.vault;
+    if (w.vault) vault = store.vaults.find(v => v.name === w.vault);
+    if (w.name === 'tx') { txView.txid = w.tx; txView.height = w.txh; txView.viaAct = w.viaAct; }
+    if (w.name === 'entity') entPage = w.ent;
+    if (w.name === 'place') placePage = w.place;
+    if (changed) { rememberVault(vault); paintNet(); }
+    show.back = true; try { show(w.name); } finally { show.back = false; }
+    return true;
+  }
+  return false;
+}
 function show(name) {
+  { const now = whereNow(name);
+    if (show.last && !sameWhere(show.last, now)) { if (!show.back) { trail.push(show.last); if (trail.length > 60) trail.shift(); } problemsAge(); }
+    show.last = now; $('#back').hidden = !trail.length; }
   if (name !== 'sign') { renderSign.sent = null; renderSign.failed = ''; }
   if (name !== 'restore' && $('#s-restore').classList.contains('on')) { seedClear(); if (sparkSelected || sparkBusy) sparkCancel().catch(() => {}); }
   // Restore entered from anywhere else starts clean: what the last restore read is not the next one's problem
@@ -240,7 +276,17 @@ function netName() { return vault ? vault.network : store.settings.network; }
 function paintNet() { const p = $('#netpill'); p.classList.toggle('signet', netName() === 'signet'); p.querySelector('span').textContent = netName(); $('#welcome-net').textContent = store.settings.network; renderTabs(); }
 function renderTabs() {
   const tabs = $('#vault-tabs'); tabs.innerHTML = '';
-  for (const v of store.vaults) {
+  // an owner's name over its vaults, in the order the owners are kept; vaults with no owner last. With no owner
+  // named anywhere the list is as flat as it was. The order within a group is the person's own (drag to change).
+  const find = $('#vault-find'), q = (find.value || '').trim().toLowerCase();
+  find.hidden = store.vaults.length <= 8 && !q;
+  const ents = store.entities || [], owned = store.vaults.some(v => v.entity && ents.some(e => e.id === v.entity));
+  const groups = owned ? [...ents.map(e => [e.name, store.vaults.filter(v => v.entity === e.id)]), ['No owner', store.vaults.filter(v => !v.entity || !ents.some(e => e.id === v.entity))]] : [['', store.vaults]];
+  let shown = 0;
+  for (const [title, list] of groups) {
+    const vs = list.filter(v => !q || v.name.toLowerCase().includes(q) || title.toLowerCase().includes(q)); if (!vs.length) continue;
+    if (title) { const h = document.createElement('div'); h.className = 'vgroup'; h.textContent = title; h.title = title; tabs.appendChild(h); }
+    for (const v of vs) { shown++;
     const d = document.createElement('div'); d.className = 'nav' + (vault && v.name === vault.name ? ' on' : ''); d.style.fontWeight = '600'; d.dataset.vault = v.name;
     d.innerHTML = `<span style="width:8px;height:8px;border-radius:50%;background:${v.network === 'mainnet' ? 'var(--gold)' : 'var(--signal)'};display:inline-block;flex:0 0 8px"></span><span style="flex-grow:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(v.name)}">${esc(v.name)}</span><span class="muted" style="font-size:11px;font-weight:400">${v.node ? 'Node' : v.statement ? 'Statement' : v.exchange ? 'Exchange' : v.spark ? (v.spark.authenticated ? 'key reader' : 'Watched \u00b7 Spark') : v.liquid ? (inSats(v) ? 'L-BTC' : assetTicker(v)) : v.muun || v.watch ? 'Watched' : v.keys.length === 1 ? '1 key' : v.threshold + ' of ' + v.keys.length}</span>`;
     d.onclick = () => { if (d.dataset.dragged) return; vault = v; rememberVault(v); paintNet(); show('home'); };
@@ -249,8 +295,11 @@ function renderTabs() {
     // it lands on, by which half of it the pointer is in.
     d.addEventListener('pointerdown', (e) => { if (e.button !== 0) return; sidebarDrag = { name: v.name, el: d, x0: e.clientX, y0: e.clientY, id: e.pointerId, moved: false, over: null, before: false }; });
     tabs.appendChild(d);
+    }
   }
+  if (q && !shown) { const n = document.createElement('div'); n.className = 'vnone'; n.textContent = 'No vault of that name.'; tabs.appendChild(n); }
 }
+$('#vault-find').addEventListener('input', renderTabs);
 let sidebarDrag = null;
 document.addEventListener('pointermove', (e) => {
   const g = sidebarDrag; if (!g) return;
@@ -1136,7 +1185,14 @@ $('#tx-prev').onclick = () => stepTx(-1); $('#tx-next').onclick = () => stepTx(1
 // the arrows itself has the focus: a camera being chosen must not step to another transaction underneath it.
 const overTx = () => $('.modal.on') || !$('#lock').hidden || /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) || document.activeElement.closest('[role="radiogroup"], [role="listbox"], details[open] > summary');
 document.addEventListener('keydown', (e) => { if (!$('#s-tx').classList.contains('on') || overTx() || e.metaKey || e.ctrlKey || e.altKey) return; if (e.key === 'ArrowLeft') stepTx(-1); if (e.key === 'ArrowRight') stepTx(1); });
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('#s-tx').classList.contains('on') && !/INPUT|TEXTAREA/.test(document.activeElement.tagName)) show('home'); });
+// Escape is Back, from any screen, unless something of its own is open to be closed first (a menu, a dialog, a box
+// being typed in, the lock, the new-key walk). What was open is read before the other Escape handlers close it.
+$('#back').onclick = () => goBack();
+let escBusy = false;
+document.addEventListener('keydown', (e) => { if (e.key !== 'Escape') return; const a = document.activeElement, vis = (q) => { const x = $(q); return !!x && !x.hidden; };
+  escBusy = !!$('.modal.on') || vis('#lock') || vis('#keyinit') || vis('#curtain') || vis('#net-menu') || vis('#book') || vis('#profile-menu') || vis('#finder') || vis('#welcome') || vis('#profiles') || vis('#pull') || $('#shell').hidden
+    || !!$('.asknote') || /INPUT|TEXTAREA|SELECT/.test(a.tagName) || a.isContentEditable; }, true);
+document.addEventListener('keydown', (e) => { if (e.key !== 'Escape' || escBusy || e.defaultPrevented) return; if (!goBack() && $('#s-tx').classList.contains('on')) show('activity'); });
 
 let transferView = { links: {}, proposals: [] };
 let checkingTransfers = false;
