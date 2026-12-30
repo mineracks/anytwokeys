@@ -178,7 +178,7 @@ function show(name) {
   const inVault = vault && !APP_LEVEL.has(name);
   paintVtabs(name);
   $$('#vault-tabs .nav').forEach(n => n.classList.toggle('on', !!inVault && n.dataset.vault === vault.name));
-  $('#title').textContent = { overview: 'All vaults', home: vault ? vault.name : 'Vault', activity: 'Activity', send: 'Send', receive: 'Receive', coins: 'Coins', addresses: 'Addresses', vault: 'Vault settings', backup: 'Backup', keys: 'Keys', settings: 'App settings', places: 'Places', security: 'Security', entities: 'Entities', allkeys: 'Keys', setup: 'New vault · enrol keys', restore: 'Restore a vault', sign: 'Sign', messages: 'Messages' }[name] || '';
+  $('#title').textContent = { overview: 'All vaults', home: vault ? vault.name : 'Vault', activity: 'Activity', send: 'Send', receive: 'Receive', coins: 'Coins', addresses: 'Addresses', vault: 'Vault settings', backup: 'Backup', keys: 'Keys', settings: 'App settings', places: 'Places', security: 'Security', accounting: 'Accounting', entities: 'Entities', allkeys: 'Keys', setup: 'New vault · enrol keys', restore: 'Restore a vault', sign: 'Sign', messages: 'Messages' }[name] || '';
   $('#title-edit').hidden = !(name === 'home' && vault); $('#title-input').hidden = true; $('#title').hidden = false;
   if (name === 'own') $('#title').textContent = ownState.kind === 'split' ? 'Split coin' : 'Combine coins';
   if (name === 'entity') $('#title').textContent = (entityOf(entPage) || {}).name || 'Entity';
@@ -213,13 +213,14 @@ function show(name) {
   if (name === 'entity') renderEntity();
   if (name === 'allkeys') renderAllKeys();
   if (name === 'security') renderSecurity();
+  if (name === 'accounting') renderAccounting();
   if (name === 'own') renderOwn();
   if (name === 'sign') renderSign();
   void first;
 }
 document.addEventListener('click', (e) => { const go = e.target.closest('[data-go]'); if (go) { if (go.dataset.k) { setup = { k: +go.dataset.k, n: +go.dataset.n, keys: [], network: store.settings.network }; } show(go.dataset.go); } });
 // where you are, and the way back: Vaults › this vault › Send › Sign
-const APP_LEVEL = new Set(['setup', 'restore', 'settings', 'overview', 'places', 'place', 'entities', 'entity', 'allkeys', 'security']);
+const APP_LEVEL = new Set(['setup', 'restore', 'settings', 'overview', 'places', 'place', 'entities', 'entity', 'allkeys', 'security', 'accounting']);
 let keyFrom = null, entPage = null, placePage = null;
 const entityOf = (id) => (store.entities || []).find(e => e.id === id) || null;
 function paintCrumbs(name) {
@@ -238,7 +239,7 @@ function paintCrumbs(name) {
   else if (APP_LEVEL.has(name)) trail.push(['Any Two Keys', null]);
   if (name === 'entity') trail.push(['Entities', 'entities']);
   if (name === 'place') trail.push(['Places', 'places']);
-  const here = { home: '', send: 'Send', receive: 'Receive', backup: 'Backup', keys: recPage.kind === 'key' ? recPage.leaf : 'Keys', settings: 'App settings', places: 'Places', security: 'Security', entities: 'Entities', allkeys: 'Keys', entity: (entityOf(entPage) || {}).name || 'Entity', place: ((store.places || []).find(p => p.id === placePage) || {}).name || 'Location', own: ownState.kind === 'split' ? 'Split coin' : 'Combine coins', setup: 'New vault', restore: 'Restore', sign: 'Sign', messages: 'Messages', tx: name === 'tx' && vault && txView.txid ? txShort() : '', coins: recPage.kind === 'coin' ? recPage.leaf : '', addresses: recPage.kind === 'addr' ? recPage.leaf : '' }[name] || '';
+  const here = { home: '', send: 'Send', receive: 'Receive', backup: 'Backup', keys: recPage.kind === 'key' ? recPage.leaf : 'Keys', settings: 'App settings', places: 'Places', security: 'Security', accounting: 'Accounting', entities: 'Entities', allkeys: 'Keys', entity: (entityOf(entPage) || {}).name || 'Entity', place: ((store.places || []).find(p => p.id === placePage) || {}).name || 'Location', own: ownState.kind === 'split' ? 'Split coin' : 'Combine coins', setup: 'New vault', restore: 'Restore', sign: 'Sign', messages: 'Messages', tx: name === 'tx' && vault && txView.txid ? txShort() : '', coins: recPage.kind === 'coin' ? recPage.leaf : '', addresses: recPage.kind === 'addr' ? recPage.leaf : '' }[name] || '';
   const el = $('#crumbs'); el.hidden = !trail.length;
   // separators only BETWEEN crumbs: a screen with no name of its own (Home, Activity) used to end in a dangling ›
   const html = trail.map(([t, go]) => (go ? `<a tabindex="0" role="link" data-crumb="${go}">${esc(t)}</a>` : `<span>${esc(t)}</span>`)).join('<span class="sep">›</span>') + (here ? `<span class="sep sep-here">›</span><span class="here">${esc(here)}</span>` : '');
@@ -5067,6 +5068,59 @@ function openKeyFromApp(pub) {
   keyFrom = 'allkeys'; vault = store.vaults.find(v => v.name === home.name) || home;
   show('keys'); openKeyCard(pub);
 }
+// ---------- Accounting: one owner, one year, three figures, what is still missing, and the reports ----------
+// The figures are the ones the capital-gains report already works out (disposalsIn); this page shows them before a
+// report is saved, says what they leave out, and lists each payment that still lacks a figure. A figure with a part
+// missing is shown as "\u2026", never as a smaller number that looks finished.
+const accState = { who: 'all', year: null };
+async function renderAccounting() {
+  const me = (renderAccounting.seq = (renderAccounting.seq || 0) + 1), said = $('#acc-said');
+  const ents = (store.entities || []).filter(e => vaultsOf(e.id).some(v => v.network === 'mainnet' && hasPrice(v)));
+  if (accState.who !== 'all' && !ents.some(e => e.id === accState.who)) accState.who = 'all';
+  const who = $('#acc-who'); who.innerHTML = '';
+  for (const [id, label] of [['all', ents.length ? 'Every owner' : 'All vaults'], ...ents.map(e => [e.id, e.name])]) { const b = document.createElement('button'); b.type = 'button'; b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', id === accState.who ? 'true' : 'false'); b.dataset.who = id; b.textContent = label; b.onclick = () => { accState.who = id; accState.year = null; renderAccounting(); }; who.appendChild(b); }
+  who.hidden = !ents.length;   // one choice is not a choice
+  const ent = accState.who === 'all' ? null : entityOf(accState.who), base = ent ? scopeOfEntity(ent) : scopeOfAll();
+  const sc = { ...base, names: base.names.filter(n => { const v = store.vaults.find(x => x.name === n); return v && v.network === 'mainnet'; }) };
+  const figs = $('#acc-figs'), todo = $('#acc-todo'), reps = $('#acc-reports'), ysel = $('#acc-year');
+  if (!sc.names.length) { ysel.innerHTML = ''; ysel.disabled = true; said.textContent = ''; todo.hidden = reps.hidden = true;
+    figs.innerHTML = `<div class="label">Gains and losses</div><div class="muted" style="font-size:14px">${store.vaults.length ? 'No vault on the main network is counted here, so there are no figures. Test-network vaults are never counted.' : 'Nothing is held here yet.'}</div>`; return; }
+  if (sc.names.some(n => !txFacts[n])) figs.innerHTML = '<div class="label">Gains and losses</div><div class="muted" style="font-size:14px">Reading the vaults\u2026</div>';
+  const failed = await loadFacts(sc.names, (t) => { if (me === renderAccounting.seq) said.textContent = t; });
+  if (me !== renderAccounting.seq) return;
+  said.textContent = '';
+  sc.names = sc.names.filter(n => txFacts[n]);
+  const ccy = fiatCcy(), years = fiscalYears(sc);
+  ysel.disabled = !years.length; ysel.innerHTML = years.map(y => `<option value="${y[0]}">${y[0]}</option>`).join('');
+  const y = years.find(x => x[0] === accState.year) || years[0]; if (y) { accState.year = y[0]; ysel.value = y[0]; }
+  ysel.onchange = () => { accState.year = ysel.value; renderAccounting(); };
+  const unread = failed.length ? `<div class="warn" style="font-size:13.5px;margin-top:10px">Not read, so not in these figures: ${failed.map(([n, why]) => `<b>${esc(n)}</b> (${esc(why)})`).join(', ')}. <button type="button" class="linkish" id="acc-again">Try again</button></div>` : '';
+  const pending = sc.names.some(n => txFacts[n] && txFacts[n].pending);
+  if (!y) { todo.hidden = reps.hidden = true;
+    figs.innerHTML = `<div class="label">Gains and losses</div><div class="muted" style="font-size:14px">Nothing has left ${ent ? esc(ent.name) + '\u2019s vaults' : 'these vaults'} for someone else yet, so no year has a gain or a loss.</div>${unread}`;
+    if (failed.length) $('#acc-again').onclick = () => renderAccounting(); return; }
+  const ds = disposalsIn(sc, y[1], y[2]);
+  let proceeds = 0, cost = 0, gain = 0, long = 0; const missing = [];
+  for (const d of ds) { const noPrice = d.r.proceeds === null, noCost = d.lots.some(l => l.cost === null) || !d.lots.length;
+    if (noPrice || noCost) { missing.push({ d, why: noPrice && noCost ? 'no price for that day, and no cost for the coins it spent' : noPrice ? 'no price for that day' : 'no cost recorded for the coins it spent' }); continue; }
+    proceeds += d.r.proceeds; for (const l of d.lots) { cost += l.cost; gain += l.gain; if (l.long && l.gain > 0) long += l.gain; } }
+  const done = ds.length - missing.length, fig = (label, n, sub) => `<div class="accfig"><div class="cap">${label}</div><div class="accnum">${missing.length ? '\u2026' : esc(money(n, ccy))}</div><div class="muted" style="font-size:12.5px">${missing.length ? (done ? esc(money(n, ccy)) + ` from the ${sats(done)} that ${done === 1 ? 'is' : 'are'} complete` : 'not known yet') : sub}</div></div>`;
+  figs.innerHTML = `<div class="label">Gains and losses \u00b7 ${esc(sc.title)} \u00b7 ${esc(y[0])}</div>
+    <div class="accfigs">${fig('What the coins fetched', proceeds, `${sats(ds.length)} payment${ds.length === 1 ? '' : 's'} out`)}${fig('What they had cost', cost, 'by the costing rule in App settings')}${fig(gain < 0 ? 'Loss' : 'Gain', Math.abs(gain), long > 0 ? `${esc(money(long, ccy))} of the gains on coins held over 12 months` : 'before any losses carried in or discount')}</div>
+    <div class="muted" style="font-size:13px;margin-top:10px">${pending ? 'Some past prices are still arriving, so these may change. ' : ''}Left out: moves between your own vaults, vaults on a test network, and anything with no price${ccy ? ' in ' + esc(ccy) : ''}. Figures for an accountant, not advice.</div>${unread}`;
+  if (failed.length) $('#acc-again').onclick = () => renderAccounting();
+  todo.hidden = false;
+  todo.innerHTML = `<div class="label">To finish for ${esc(y[0])}</div>` + (missing.length ? `<div class="muted" style="font-size:13.5px">${sats(missing.length)} of ${sats(ds.length)} payments out ${missing.length === 1 ? 'lacks' : 'lack'} a figure, so the totals above are not complete.</div><div class="tp-list" id="acc-list"></div>` : `<div class="muted" style="font-size:14px">Nothing to finish: every payment out in ${esc(y[0])} has a price and a cost.</div>`);
+  const list = $('#acc-list');
+  for (const { d, why } of missing) { const row = document.createElement('div'); row.className = 'tp';
+    row.innerHTML = `<div class="tp-what"><div><b>${esc(new Date(d.r.t * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }))}</b> \u00b7 ${sats(d.r.sats)} sats from <b>${esc(d.vault)}</b>${labelOfIn(d.vault, d.txid) ? ' \u00b7 ' + esc(labelOfIn(d.vault, d.txid)) : ''}</div><div class="muted" style="font-size:13px">${why}</div></div><div class="tp-act"><button type="button" class="btn small">Open it</button></div>`;
+    row.querySelector('button').onclick = () => { openVault(d.vault, 'activity'); openTx(d.txid); }; list.appendChild(row); }
+  reps.hidden = false;
+  const attr = ent ? `data-scope="entity" data-id="${esc(ent.id)}"` : 'data-scope="all"';
+  reps.innerHTML = `<div class="label">Reports</div><div class="muted" style="font-size:13.5px">${missing.length ? `<span class="warn">${sats(missing.length)} to finish first:</span> a report saved now carries the gaps above.` : 'Ready: nothing is missing for this year.'}</div>
+    <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn small" type="button" data-cgt-report ${attr}>Gains and losses report</button><button class="btn small" type="button" data-loss-report ${attr}>Stolen and lost report</button><button class="btn small" type="button" data-prov-report ${attr}>Who can link the coins</button></div>`;
+}
+const labelOfIn = (name, txid) => { const v = store.vaults.find(x => x.name === name); return (v && (v.labels || {})['tx:' + txid]) || ''; };
 // ---------- Security: every vault's standing on one page, worst first, and what can be done about it ----------
 function renderSecurity() {
   const open = proofOpen(), items = [];
