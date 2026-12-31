@@ -455,7 +455,10 @@
     </section>
 
     <section id="s-add" class="screen">
+      <div class="card" id="add-first" hidden style="margin-bottom:16px"><div class="addhead">Nothing is held here yet</div><div class="muted" style="font-size:14px">Any Two Keys keeps bitcoin behind your own security keys, and can also watch wallets kept elsewhere. It is research software: try it on a test network first.</div></div>
+      <div class="card" id="add-carry" hidden style="margin-bottom:16px;border-color:var(--gold)"></div>
       <div class="muted" style="font-size:15px;max-width:720px;margin-bottom:16px">What are you adding? Each choice says what this app will be able to do with it.</div>
+      <div class="row" id="add-owner-row" hidden style="gap:10px;align-items:center;margin-bottom:16px"><label class="cap" for="add-owner" style="margin:0">Owner of what you add</label><select id="add-owner" class="list-ctl-sel"></select><span class="muted" style="font-size:13px">It can be changed later under Owners.</span></div>
       <div class="addgrid" id="add-grid"></div>
       <div class="muted" style="font-size:13.5px;margin-top:16px" id="add-foot"></div>
     </section>
@@ -464,6 +467,7 @@
       <div class="card"><div class="label">Whose figures, and for which year</div>
         <div class="seg" id="acc-who" role="radiogroup" aria-label="Owner" style="flex-wrap:wrap"></div>
         <div class="row" style="gap:12px;align-items:center;margin-top:10px"><label class="cap" for="acc-year" style="margin:0">Year</label><select id="acc-year" style="max-width:200px"></select><span class="muted" id="acc-said" role="status" style="font-size:13px"></span></div>
+        <div id="acc-across" class="muted" style="font-size:13.5px;margin-top:10px" hidden></div>
       </div>
       <div class="card" id="acc-figs"></div>
       <div class="card" id="acc-arrived"></div>

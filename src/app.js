@@ -197,7 +197,7 @@ function show(name) {
   if (name === 'activity') { if (vault && !vault._coins) sync(); else paintActivity(); }
   if (name === 'addresses') { recPageClose('addr'); renderAddresses(); if (vault && vault._rotating === undefined) sync().catch(() => {}).then(() => { if (!$('#s-addresses').classList.contains('on')) return; if (vault && vault._rotating === undefined) { $('#addr-state-text').textContent = 'This vault could not be read, so its addresses cannot be listed yet.'; $('#addr-state-row').hidden = false; } else renderAddresses(); }); }
   if (name === 'coins') { recPageClose('coin'); if (vault && !vault._coins) sync().then(() => Promise.resolve(renderAddresses()).then(renderCoins2)); else Promise.resolve(renderAddresses()).then(renderCoins2); }
-  if (name === 'home') paintImportSaid();
+  if (name === 'home') { paintImportSaid(); addOwnerApply(); }
   if (name === 'vault') renderVaultSettings();
   if (name === 'backup') { renderVaultSettings(); renderKeys(); }
   if (name === 'overview') renderOverview();
@@ -302,7 +302,7 @@ function renderPull(dest) {
   paintRows();
   $('#pull-cancel').onclick = async () => { try { sessionStorage.removeItem('a2k-pull-to'); } catch {} try { await invoke('profile_open', { id: dest.id }); } catch (e) { return fail(e); } location.reload(); };
 }
-$('#new-vault-nav').onclick = () => { if (store.vaults.length) show('add'); else showWelcome(); };
+$('#new-vault-nav').onclick = () => show('add');
 $('#welcome-back').onclick = () => { if (vault) show('home'); };
 
 function netName() { return vault ? vault.network : store.settings.network; }
@@ -580,7 +580,7 @@ async function bootProfile() {
   const pullDest = pullTo && profile && profilesView ? profilesView.profiles.find(p => p.id === pullTo) : null;
   if (pullDest && profile && pullDest.id !== profile.id) { renderPull(pullDest); return; }
   if (pullTo) { try { sessionStorage.removeItem('a2k-pull-to'); } catch {} }   // back where the asking came from: the parcel, if any, lands below
-  if (vault) show('home'); else showWelcome();
+  if (vault) show('home'); else show('add');   // first run: the same chooser, inside the frame
   pollCards(); idleLock(); invoke('location_status').catch(() => {});   // the setting lives in the sealed store, so listening can only start now
   await applyGuard(); setDiscreet(isPrivate() && profile.discreet);
   // a fiction profile made before personas existed, or emptied: fill it the first time it opens
@@ -3039,7 +3039,7 @@ function paintHoldings(locked) {
   const fiction = !!(profile && profile.class === 'fiction');
   const ents = store.entities || [], known = (v) => v.entity && ents.some(e => e.id === v.entity);
   const groups = store.vaults.some(known) ? [...ents.map(e => [e.name, store.vaults.filter(v => v.entity === e.id)]), ['No owner', store.vaults.filter(v => !known(v))]].filter(g => g[1].length) : [['', store.vaults]];
-  if (!store.vaults.length) { box.innerHTML = '<div class="label">Holdings</div><div class="muted" style="font-size:14px">Nothing is held here yet.</div><div class="row"><button class="btn primary" type="button" id="ov-add">Add a vault</button></div>'; $('#ov-add').onclick = showWelcome; return; }
+  if (!store.vaults.length) { box.innerHTML = '<div class="label">Holdings</div><div class="muted" style="font-size:14px">Nothing is held here yet.</div><div class="row"><button class="btn primary" type="button" id="ov-add">Add a holding</button></div>'; $('#ov-add').onclick = () => show('add'); return; }
   const row = (v) => { const h = heldBy(v), f = txFacts[v.name], test = v.network !== 'mainnet' && !fiction, l = (locked || []).find(x => x.name === v.name);
     const q = f && f.now && f.ccy && h && h.sats !== null && !test ? worth(h.sats, f.now, f.ccy) : '';
     const state = l ? `<span class="warn">not read: ${esc(l.why)}</span>` : test ? 'test network \u00b7 not counted' : !h ? 'reading\u2026' : f && f.stale ? 'as last read' : '';
@@ -3922,7 +3922,10 @@ function disposalPick(name, txid) {
   // a theft rarely takes one transaction: once a row is stolen, the other rows that left the same day can be marked in one go
   const same = kind === 'stolen' && L ? sameDayOut(name, txid).filter(id => (L.realised[id] || {}).kind !== 'stolen') : [];
   const more = same.length ? `<div style="margin-top:6px"><a href="#" data-stolen-too="${esc(txid)}">Mark the ${same.length} other row${same.length === 1 ? '' : 's'} that left this vault the same day as stolen too \u203a</a></div>` : '';
-  return `<div class="pick tight" data-disposal-of="${esc(txid)}">${DISPOSALS.map(([v, n]) => `<div class="opt${v === kind ? ' on' : ''}" data-kind="${v}">${n}</div>`).join('')}</div><small>${DISPOSAL_NOTES[kind] || (kind ? 'A disposal: the gain or loss above is realised. The reason is kept with the transaction.' : 'Say what this was and the books follow: a sale realises a gain, a move to your own wallet realises nothing, stolen or lost coins are a loss.')}</small>${more}`;
+  const theft = kind === 'stolen' || kind === 'lost';
+  const apart = theft ? `<div class="warn" style="margin-top:8px;font-size:13.5px">Reported as <b>${kind}</b>. <span data-disposal-of="${esc(txid)}"><button type="button" class="linkish opt" data-kind="">Take that back</button></span></div>`
+    : `<details class="adv" style="margin-top:8px"><summary>This was not a payment I made: report it as stolen or lost</summary><div class="muted" style="font-size:13px;margin:6px 0">Use this only when the coins left without your consent, or can no longer be reached. It records a loss of their whole cost and changes the figures.</div><div class="pick tight" data-disposal-of="${esc(txid)}"><div class="opt" data-kind="stolen">Stolen</div><div class="opt" data-kind="lost">Lost</div></div></details>`;
+  return `<div class="pick tight" data-disposal-of="${esc(txid)}">${DISPOSALS.filter(([v]) => v !== 'stolen' && v !== 'lost').map(([v, n]) => `<div class="opt${v === kind ? ' on' : ''}" data-kind="${v}">${n}</div>`).join('')}</div><small>${DISPOSAL_NOTES[kind] || (kind ? 'A disposal: the gain or loss above is realised. The reason is kept with the transaction.' : 'Say what this was and the books follow: a sale realises a gain, a move to your own wallet realises nothing, report coins taken or lost with the line below.')}</small>${apart}${more}`;
 }
 // the other rows that left this vault on the same local day as `txid`, excluding transfers to the person's own vaults
 function sameDayOut(name, txid) {
@@ -5273,9 +5276,15 @@ async function renderAccounting() {
   ysel.onchange = () => { accState.year = ysel.value; renderAccounting(); };
   const unread = failed.length ? `<div class="warn" style="font-size:13.5px;margin-top:10px">Not read, so not in these figures: ${failed.map(([n, why]) => `<b>${esc(n)}</b> (${esc(why)})`).join(', ')}. <button type="button" class="linkish" id="acc-again">Try again</button></div>` : '';
   const pending = sc.names.some(n => txFacts[n] && txFacts[n].pending);
+  $('#acc-across').hidden = true;
   if (!y) { todo.hidden = reps.hidden = true;
     figs.innerHTML = `<div class="label">Gains and losses</div><div class="muted" style="font-size:14px">Nothing has arrived in or left ${ent ? esc(ent.name) + '\u2019s vaults' : 'these vaults'} for someone else yet, so no year has a gain or a loss.</div>${unread}`;
     if (failed.length) $('#acc-again').onclick = () => renderAccounting(); return; }
+  { // what is unfinished in every year of this choice, so a gap in an earlier year is not out of sight
+    const per = years.map(yy => [yy, disposalsIn(sc, yy[1], yy[2]).filter(d => d.r.proceeds === null || !d.lots.length || d.lots.some(l => l.cost === null)).length + arrivalsIn(sc, yy[1], yy[2]).filter(a => !a.kind).length]).filter(x => x[1]);
+    const box = $('#acc-across'), tot = per.reduce((n, x) => n + x[1], 0); box.hidden = false;
+    box.innerHTML = tot ? `<b>${sats(tot)} to finish</b> across every year for ${esc(sc.title)}: ` + per.map(([yy, n]) => `<button type="button" class="linkish" data-acc-year="${esc(yy[0])}">${esc(yy[0])} (${sats(n)})</button>`).join(', ') + '.' : `Nothing is left to finish in any year for ${esc(sc.title)}.`;
+    box.querySelectorAll('[data-acc-year]').forEach(b => b.onclick = () => { accState.year = b.dataset.accYear; renderAccounting(); }); }
   const ds = disposalsIn(sc, y[1], y[2]);
   let proceeds = 0, cost = 0, gain = 0, long = 0; const missing = [];
   for (const d of ds) { const noPrice = d.r.proceeds === null, noCost = d.lots.some(l => l.cost === null) || !d.lots.length;
@@ -6120,16 +6129,35 @@ function restoreTabsShow(list) {
 }
 function addGo(title, tabs) { addGo.title = title; addGo.pending = true; show('restore'); restoreTabsShow(tabs); addGo.title = title; restoreTab(tabs[0]); $('#title').textContent = title; paintCrumbs('restore'); }
 const ADD_WAYS = [
-  { id: 'vault', head: 'A new vault with several keys', say: 'Coins held by any two of three of your security keys, or another number you choose.', will: 'This app will receive, send and back it up.', btn: 'Start', go: () => { setup = { k: 2, n: 3, keys: [], network: store.settings.network }; show('setup'); } },
+  { id: 'vault', head: 'A new vault with several keys', say: 'Coins held by any two of three of your security keys, or another number you choose.', will: 'This app will receive, send and back it up.', btn: 'Start', go: () => { if (!(setup && setup.keys && setup.keys.length)) setup = { k: 2, n: 3, keys: [], network: store.settings.network }; show('setup'); } },
   { id: 'single', head: 'A new wallet on one key', say: 'One key signs alone. If it is lost, damaged or wiped, the coins are gone.', will: 'This app will receive and send. No backup is possible.', warn: true, btn: 'Continue', go: () => $('#single-btn').click() },
   { id: 'back', head: 'A vault I already have', say: 'Bring it back from its keys, its printed sheet, or its recovery line.', will: 'This app will do everything it did before.', btn: 'Bring it back', go: () => addGo('Bring back a vault', ['keys', 'scan', 'paste']) },
   { id: 'watch', head: 'A wallet kept in another app', say: 'Muun, Spark or Liquid. The other app keeps the keys and does the paying.', will: 'This app will show its balance and history. It will not be able to send.', btn: 'Watch it', go: () => addGo('Watch a wallet', ['muun', 'spark', 'liquid']) },
   { id: 'node', head: 'A Lightning node', say: 'Your own LND or Core Lightning node, read with a pass that cannot pay.', will: 'This app will show its balance and history. It will not be able to send.', btn: 'Add the node', go: () => addGo('Add a Lightning node', ['node']) },
   { id: 'exchange', head: 'An exchange account or a statement', say: 'A file of trades or payments saved from an exchange or a service.', will: 'This app will keep its history for the accounts. It reads the file and nothing else.', btn: 'Add from a file', go: () => addGo('Add from a statement', ['statement', 'exchange']) },
 ];
+// The owner chosen on the chooser is given to whatever arrives next: the vaults here now are remembered, and the
+// first time Home is shown with a vault that was not among them, that vault gets the owner.
+function addOwnerApply() {
+  const a = addGo.owner; if (!a || !a.id) return;
+  const fresh = store.vaults.filter(v => !a.before.has(v.name) && !v.entity);
+  if (!fresh.length) return; addGo.owner = null;
+  (async () => { for (const v of fresh) await vaultEntitySet(v.name, a.id); renderTabs(); toast(`${fresh.map(v => v.name).join(', ')}: owner set to ${(entityOf(a.id) || {}).name || 'the one you chose'}`); })();
+}
 function renderAdd() {
   const grid = $('#add-grid'); grid.innerHTML = '';
+  $('#add-first').hidden = !!store.vaults.length;
+  const ents = store.entities || [], orow = $('#add-owner-row'), osel = $('#add-owner'); orow.hidden = !ents.length;
+  osel.innerHTML = '<option value="">No owner yet</option>' + ents.map(e => `<option value="${esc(e.id)}"${addGo.owner && addGo.owner.id === e.id ? ' selected' : ''}>${esc(e.name)}</option>`).join('');
+  const keep = () => { addGo.owner = { id: osel.value, before: new Set(store.vaults.map(v => v.name)) }; }; keep(); osel.onchange = keep;
+  // a new vault left part-way is offered once, here, rather than being lost or leaking into the next attempt
+  const carry = $('#add-carry'), part = setup && setup.keys && setup.keys.length;
+  carry.hidden = !part;
+  if (part) { carry.innerHTML = `<div class="addhead">A new vault is part-way</div><div class="muted" style="font-size:14px">${sats(setup.keys.length)} of ${sats(setup.n)} keys enrolled for a vault needing any ${sats(setup.k)}. Nothing has been made yet.</div><div class="row" style="gap:8px"><button type="button" class="btn primary" id="add-carry-on">Carry on</button><button type="button" class="btn" id="add-carry-drop">Discard it</button></div>`;
+    $('#add-carry-on').onclick = () => show('setup');
+    askTwice($('#add-carry-drop'), 'Discard the keys enrolled so far? Nothing has been made, so nothing is lost but the steps.', 'Yes, discard it', () => { setup = { k: 2, n: 3, keys: [], network: store.settings.network }; renderAdd(); }); }
   for (const w of ADD_WAYS) { const c = document.createElement('div'); c.className = 'card addway'; c.dataset.way = w.id;
+    if (w.id === 'vault' && part) continue;
     c.innerHTML = `<div class="addhead">${esc(w.head)}</div><div class="${w.warn ? 'warn' : 'muted'}" style="font-size:14px">${esc(w.say)}</div><div style="font-size:13.5px;flex-grow:1">${esc(w.will)}</div><button type="button" class="btn${w.id === 'vault' ? ' primary' : ''}">${esc(w.btn)}</button>`;
     c.querySelector('button').onclick = w.go; grid.appendChild(c); }
   const others = !!(profile && profilesView && profilesView.profiles.some(p => p.id !== profile.id));
