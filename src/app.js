@@ -6796,7 +6796,7 @@ $('#vs-method').onchange = async () => { const m = $('#vs-method').value || null
 $('#drill-every').onchange = async () => { try { store = await invoke('drill_every', { days: +$('#drill-every').value }); paintDrillNudge(); } catch (e) { fail(e); } };
 // ---------- Settings in sections: the cards are the ones that were always here, shown a section at a time ----------
 // Each card is filed by its heading. "Find a setting" looks through every card's words, whatever section it is in.
-const SET_SECS = [['conn', 'Connections', ['Working offline', 'Network', 'Servers', 'Your own servers', 'Public records', 'Addresses']],
+const SET_SECS = [['conn', 'Connections', ['What this app talks to', 'Working offline', 'Network', 'Servers', 'Your own servers', 'Public records', 'Addresses']],
   ['profile', 'Profile and sync', ['This profile', 'Sync']], ['lock', 'Lock and privacy', ['Lock', 'Places']],
   ['acct', 'Accounting', ['Which coins a payment is taken to be', 'Currency']], ['show', 'Display and alerts', ['What the sidebar shows', 'Notifications']],
   ['tools', 'Recovery and tools', ['Proving a vault can be recovered', 'Engrave anything']], ['about', 'About', ['About']]];
@@ -6814,6 +6814,43 @@ function paintSetSections() {
 $('#set-find').addEventListener('input', paintSetSections);
 // a card that appears or goes later (sync once a profile has it, the profile card) is followed, so no section is left empty
 new MutationObserver(() => { if ($('#s-settings').classList.contains('on')) paintSetSections(); }).observe($('#set-grid'), { subtree: true, attributes: true, attributeFilter: ['hidden'] });
+// What this app talks to, drawn from the settings as they stand: one row per destination, on or off, with what is
+// sent. The words for what is sent are the ones each setting's own card already uses.
+function paintTalks() {
+  const st = store.settings, off = !!st.offline, main = st.network === 'mainnet', own = !!st.custom;
+  const def = main ? ['ssl://electrum.mineracks.com:50002', 'https://mempool.mineracks.com'] : ['ssl://electrum.blockstream.info:60002', 'https://signet.mineracks.com'];
+  const rows = [
+    ['Bitcoin server', own ? st.electrum : def[0], 'The addresses of your vaults, to read balances and history, and a payment when you send one.'],
+    ['Block explorer', own ? st.explorer : def[1], 'Fee rates, and the transactions you open.'],
+    ['Prices', own ? st.prices : 'prices.mineracks.com', 'The hour of each transaction. Never an address or an amount. Not used on test networks.'],
+    ['Label host', st.vss === undefined || st.vss === null ? 'https://vss.mineracks.com/vss' : st.vss, 'Your labels, encrypted under a key only the vault\u2019s own keys can rebuild.'],
+    ['Silent payments', st.sp_oracle === undefined || st.sp_oracle === null ? 'https://sp.mineracks.com' : st.sp_oracle, 'A request for each block\u2019s data, the same for every user. Nothing about a wallet.'],
+    ['Public records', st.public_records !== false ? 'bitcoin.mineracks.com' : '', 'One request a day for the whole list. It names no address; matching is done on this device.'],
+    ...store.vaults.filter(v => v.node).map(v => ['Your node \u00b7 ' + v.name, v.node.host || v.node.url || v.node.address || 'the address you gave', 'Read-only requests for its balance and history.']),
+  ];
+  const sync = $('#sync-card') && !$('#sync-card').hidden, places = $('#loc-on') && $('#loc-on').classList.contains('on');
+  $('#talks-body').innerHTML = `<table class="tbl" id="talks-table"><thead><tr><th>What</th><th>Where</th><th>What is sent</th><th class="r">Now</th></tr></thead><tbody>${rows.map(([what, where, sent]) => `<tr><td><b style="font-family:var(--display);font-weight:600">${esc(what)}</b></td><td class="mono" style="font-size:12px;overflow-wrap:anywhere">${where ? esc(where) : '<span class="muted">none set</span>'}</td><td class="muted" style="font-size:13px">${sent}</td><td class="r">${!where ? '<span class="muted">off</span>' : off ? '<span class="muted">paused</span>' : '<span class="ok">on</span>'}</td></tr>`).join('')}</tbody></table>
+    <div class="muted" style="font-size:13px;margin-top:10px">${off ? '<b>Work offline is on:</b> none of these is contacted until it is turned off. ' : ''}${sync ? 'This profile also syncs to its host; that is described under Profile and sync. ' : ''}${places ? 'Keeping where payments were made is on, which uses a map and place search; see Lock and privacy. ' : ''}This table is drawn from the settings as they stand, so a change below shows here at once.</div>`;
+}
+// A setting kept at once says so under its control, with Undo. It waits until the control really holds the new
+// value (a save that failed leaves it as it was, and the problem bar says why), so "Saved" is never a guess.
+function savedLine(el, undo) {
+  let line = el.parentElement.querySelector(':scope > .saved-line') || (el.closest('.field, .row') || el.parentElement).parentElement.querySelector(':scope > .saved-line');
+  if (!line) { line = document.createElement('div'); line.className = 'saved-line muted'; line.setAttribute('role', 'status'); (el.closest('.field, .row') || el).insertAdjacentElement('afterend', line); }
+  line.innerHTML = undo ? 'Saved. <button type="button" class="linkish">Undo</button>' : 'Put back as it was.';
+  if (undo) line.querySelector('button').onclick = undo;
+  paintTalks();
+}
+function watchSaves() {
+  for (const id of ['#cost-method', '#drill-every', '#fiat-pick', '#lock-idle']) { const el = $(id); if (!el) continue;
+    el.addEventListener('focus', () => { if (!el._undoing) el._was = el.value; });
+    el.addEventListener('change', () => { const was = el._was, now = el.value, undoing = el._undoing; el._undoing = false; if (was === undefined || was === now) return;
+      setTimeout(() => { if (el.value !== now) return; el._was = now; savedLine(el, undoing ? null : () => { el._undoing = true; el._was = now; el.value = was; el.dispatchEvent(new Event('change', { bubbles: true })); }); }, 500); }); }
+  for (const id of ['#coins-switch', '#records-switch', '#lock-touch', '#lock-screen', '#pc-start', '#pc-discreet', '#loc-on', '#loc-exact']) { const el = $(id); if (!el) continue;
+    el.addEventListener('click', () => { const before = el.classList.contains('on'), undoing = el._undoing; el._undoing = false;
+      setTimeout(() => { if (el.classList.contains('on') === before) return; savedLine(el, undoing ? null : () => { el._undoing = true; el.click(); }); }, 700); }); }
+}
+watchSaves();
 function renderSettings() {
   paintSetSections();
   paintCoinsTab();
@@ -6837,7 +6874,7 @@ function renderSettings() {
   $('#fiat-pick').value = cur;
   $('#fiat-note').textContent = (cur === 'auto' ? `Chosen because ${dev.why}. ` : '') + (store.settings.custom ? (store.settings.prices ? `Prices come from ${store.settings.prices}.` : 'You run your own servers and have named no price server, so no values are shown.') : 'Prices come from prices.mineracks.com: the hour of each transaction is asked for, never an address or an amount.') + ' Test networks show no values.';
   invoke('store_get').then(() => {}); $('#watch-log-path').textContent = profile ? `~/Library/Application Support/Any Two Keys/profiles/${profile.id}/watch.log` : '~/Library/Application Support/Any Two Keys/watch.log';
-  renderProfileCard();
+  renderProfileCard(); paintTalks();
 }
 function renderProfileCard() {
   const card = $('#profile-card'); if (!profile) { card.hidden = true; return; } card.hidden = false;

@@ -850,6 +850,7 @@
     <section id="s-settings" class="screen">
       <div id="set-head"><input id="set-find" placeholder="Find a setting" autocomplete="off" spellcheck="false" aria-label="Find a setting" style="max-width:280px"><div class="seg" id="set-secs" role="radiogroup" aria-label="Section of settings"></div><span class="muted" id="set-none" role="status" style="font-size:13.5px" hidden></span></div>
       <div class="grid2" id="set-grid" style="align-items:start;max-width:1000px">
+        <div class="card" id="talks-card" style="grid-column:1 / -1"><div class="label">What this app talks to</div><div id="talks-body"></div></div>
         <div style="display:flex;flex-direction:column;gap:18px">
           <div class="card"><div class="label">Which coins a payment is taken to be</div>
             <div class="field"><label class="cap" for="cost-method">Cost method</label><select id="cost-method" style="max-width:420px"><option value="utxo">The coins actually spent (specific identification)</option><option value="fifo">First in, first out</option><option value="average">Average cost (for reference)</option></select></div>
