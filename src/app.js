@@ -726,7 +726,8 @@ async function renderTx() {
       e && e.hash ? ['Payment hash', `<span class="mono" style="font-size:12px;word-break:break-all">${esc(e.hash)}</span>`] : null,
       e && e.memo ? ['Memo', esc(e.memo)] : null,
       e && e.net < 0 ? (() => { const rl = realisedRow(name, txid); return rl ? ['Realised', rl] : null; })() : null,
-      e && e.net < 0 ? ['What was this?', disposalPick(name, txid)] : null].filter(Boolean).map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');
+      e && e.net < 0 ? ['What was this?', disposalPick(name, txid)] : null,
+      e && e.net > 0 && !transferText(txFacts[name] || {}, txid) ? ['What was this?', arrivalPick(name, txid)] : null].filter(Boolean).map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');
     $('#tx-proof').textContent = ''; $('#tx-chain-body').innerHTML = ''; return;
   }
   if (vault.exchange) {
@@ -794,6 +795,7 @@ async function renderTx() {
     rows.push(['From', fromPeer.length ? fromPeer.map(n => `<a href="#" class="tag peer" data-go-vault-tx="${esc(n)}" data-txid="${d.txid}">\u21c4 ${esc(n)}</a>`).join(' ') : `outside this vault · ${d.inputs.length} input${d.inputs.length === 1 ? '' : 's'}`]);
     rows.push(['To', oursOut.map(outLine).join('') || '—']);
     rows.push(['Fee', d.fee !== null ? `${sats(d.fee)} sats, paid by the sender` : 'paid by the sender']);
+    if (!fromPeer.length) rows.push(['What was this?', arrivalPick(name, txid)]);
     rows.push(['Who can link it', provTxRow(d, false)]);
     const facts = txFacts[name], q = facts && facts.rows[txid] && facts.rows[txid].quote;
     if (q && vault.network === 'mainnet') {
@@ -1986,13 +1988,21 @@ const scopeOfAll = () => ({ title: 'All vaults', names: store.vaults.filter(v =>
 const scopeWords = (sc) => sc.one ? `${sc.one.name} · ${sc.one.node ? `a ${sc.one.node.kind === 'cln' ? 'Core Lightning' : 'LND'} node` : sc.one.network}${sc.entity ? ` · owned by ${sc.entity.name} (${kindWord(sc.entity.kind)})` : ''}` : sc.entity ? `${sc.entity.name} · ${kindWord(sc.entity.kind)} · ${sats(sc.names.length)} vault${sc.names.length === 1 ? '' : 's'}: ${sc.names.join(', ')}` : `${sats(sc.names.length)} vaults: ${sc.names.join(', ')}`;
 /// Financial years in which the scope disposed of coins, newest first: Australian years (1 July to 30 June) when
 /// priced in AUD, calendar years otherwise. Each is [label, from, to] in seconds.
-function fiscalYears(sc) {
+function fiscalYears(sc, withArrivals) {
   const au = fiatCcy() === 'AUD';
   const yearOf = (t) => { const d = new Date(t * 1000); const y = d.getFullYear(); return au ? (d.getMonth() >= 6 ? y + 1 : y) : y; };   // AU: the year it ENDS in
   const span = (y) => au ? [`${y - 1}–${String(y).slice(2)}`, Date.UTC(y - 1, 6, 1) / 1000 - 10 * 3600, Date.UTC(y, 6, 1) / 1000 - 10 * 3600 - 1] : [String(y), Date.UTC(y, 0, 1) / 1000, Date.UTC(y + 1, 0, 1) / 1000 - 1];
   const ys = new Set();
   for (const n of sc.names) { const L = vaultLedger(n); if (L) for (const r of Object.values(L.realised)) if (r.t && !r.moved) ys.add(yearOf(r.t)); }
+  if (withArrivals) for (const a of arrivalsIn(sc, 0, 9e12)) ys.add(yearOf(a.r.time));
   return [...ys].sort((a, b) => b - a).map(span);
+}
+/// Every payment in from outside the scope between `from` and `to`: not a move between the person's own vaults.
+function arrivalsIn(sc, from, to) {
+  const out = [];
+  for (const name of sc.names) { const f = txFacts[name]; if (!f) continue;
+    for (const r of Object.values(f.rows || {})) if (r.net > 0 && r.time && r.time >= from && r.time <= to && !(f.transfers || {})[r.txid] && !transferText(f, r.txid)) out.push({ r, vault: name, kind: arrivalOf(name, r.txid) }); }
+  return out.sort((a, b) => a.r.time - b.r.time);
 }
 /// Every disposal in the scope between `from` and `to`, each once (a disposal sits under several ids — its legs — and
 /// the same transaction can be seen from two vaults of the scope: it is counted from the vault it LEFT).
@@ -3868,6 +3878,18 @@ function provTxRow(d, spend) {
     ? { addrs: [...new Set(d.outputs.filter(o => o.ours === null && !o.peer && o.address).map(o => o.address))], paid: true, who: 'Who was paid — an exchange, a person, a service', note: 'A mark on the payment marks the coins it spent: paid to an exchange, they are KYC from here on, and so is whatever the chain shows was controlled with them.' }
     : { addrs: [...new Set(d.outputs.filter(o => o.ours !== null && o.address).map(o => o.address))], who: 'Who paid you', note: 'Marks every coin this transaction brought in. A mark on the coin itself, or on its address, comes first.' })}`;
 }
+// What a payment IN was, asked the same way as a payment out. A record only: it changes no figure.
+const ARRIVALS = [['bought', 'Bought'], ['income', 'Earned or paid to me'], ['gift', 'Gift'], ['self', 'My own wallet elsewhere'], ['', 'Not decided yet']];
+const ARRIVAL_NOTES = { bought: 'Bought: its cost is what it was worth as it arrived, shown above.', income: 'Earned: what it was worth as it arrived is income for the year, and also its cost.', gift: 'A gift: what it was worth as it arrived is recorded as its cost. Your accountant may treat it differently.', self: 'From your own wallet elsewhere: this app cannot see what it cost there, so tell your accountant the original cost.' };
+const arrivalOf = (name, txid) => ((((store.vaults.find(v => v.name === name) || {}).more || {})['tx:' + txid] || {}).arrival || {}).kind || '';
+function arrivalPick(name, txid) {
+  const kind = arrivalOf(name, txid);
+  return `<div class="pick tight" data-arrival-of="${esc(txid)}">${ARRIVALS.map(([v, n]) => `<div class="opt${v === kind ? ' on' : ''}" data-kind="${v}" role="button" tabindex="0">${n}</div>`).join('')}</div><small>${ARRIVAL_NOTES[kind] || 'Say what this was and it is kept with the transaction for the accounts. It changes no figure here.'}</small>`;
+}
+document.addEventListener('click', async (ev) => {
+  const o = ev.target.closest('[data-arrival-of] .opt'); if (!o || !vault) return;
+  try { store = await invoke('arrival_set', { name: vault.name, txid: o.closest('[data-arrival-of]').dataset.arrivalOf, kind: o.dataset.kind }); vault = store.vaults.find(v => v.name === vault.name) || vault; renderTx(); } catch (e) { fail(e); }
+});
 function disposalPick(name, txid) {
   const L = vaultLedger(name), kind = (L && L.realised[txid] && L.realised[txid].kind) || '';
   // a theft rarely takes one transaction: once a row is stolen, the other rows that left the same day can be marked in one go
@@ -5084,7 +5106,7 @@ async function renderAccounting() {
   who.hidden = !ents.length;   // one choice is not a choice
   const ent = accState.who === 'all' ? null : entityOf(accState.who), base = ent ? scopeOfEntity(ent) : scopeOfAll();
   const sc = { ...base, names: base.names.filter(n => { const v = store.vaults.find(x => x.name === n); return v && v.network === 'mainnet'; }) };
-  const figs = $('#acc-figs'), todo = $('#acc-todo'), reps = $('#acc-reports'), ysel = $('#acc-year');
+  const figs = $('#acc-figs'), todo = $('#acc-todo'), reps = $('#acc-reports'), ysel = $('#acc-year'), arr = $('#acc-arrived'); arr.hidden = true;
   if (!sc.names.length) { ysel.innerHTML = ''; ysel.disabled = true; said.textContent = ''; todo.hidden = reps.hidden = true;
     figs.innerHTML = `<div class="label">Gains and losses</div><div class="muted" style="font-size:14px">${store.vaults.length ? 'No vault on the main network is counted here, so there are no figures. Test-network vaults are never counted.' : 'Nothing is held here yet.'}</div>`; return; }
   if (sc.names.some(n => !txFacts[n])) figs.innerHTML = '<div class="label">Gains and losses</div><div class="muted" style="font-size:14px">Reading the vaults\u2026</div>';
@@ -5092,14 +5114,14 @@ async function renderAccounting() {
   if (me !== renderAccounting.seq) return;
   said.textContent = '';
   sc.names = sc.names.filter(n => txFacts[n]);
-  const ccy = fiatCcy(), years = fiscalYears(sc);
+  const ccy = fiatCcy(), years = fiscalYears(sc, true);
   ysel.disabled = !years.length; ysel.innerHTML = years.map(y => `<option value="${y[0]}">${y[0]}</option>`).join('');
   const y = years.find(x => x[0] === accState.year) || years[0]; if (y) { accState.year = y[0]; ysel.value = y[0]; }
   ysel.onchange = () => { accState.year = ysel.value; renderAccounting(); };
   const unread = failed.length ? `<div class="warn" style="font-size:13.5px;margin-top:10px">Not read, so not in these figures: ${failed.map(([n, why]) => `<b>${esc(n)}</b> (${esc(why)})`).join(', ')}. <button type="button" class="linkish" id="acc-again">Try again</button></div>` : '';
   const pending = sc.names.some(n => txFacts[n] && txFacts[n].pending);
   if (!y) { todo.hidden = reps.hidden = true;
-    figs.innerHTML = `<div class="label">Gains and losses</div><div class="muted" style="font-size:14px">Nothing has left ${ent ? esc(ent.name) + '\u2019s vaults' : 'these vaults'} for someone else yet, so no year has a gain or a loss.</div>${unread}`;
+    figs.innerHTML = `<div class="label">Gains and losses</div><div class="muted" style="font-size:14px">Nothing has arrived in or left ${ent ? esc(ent.name) + '\u2019s vaults' : 'these vaults'} for someone else yet, so no year has a gain or a loss.</div>${unread}`;
     if (failed.length) $('#acc-again').onclick = () => renderAccounting(); return; }
   const ds = disposalsIn(sc, y[1], y[2]);
   let proceeds = 0, cost = 0, gain = 0, long = 0; const missing = [];
@@ -5111,6 +5133,19 @@ async function renderAccounting() {
     <div class="accfigs">${fig('What the coins fetched', proceeds, `${sats(ds.length)} payment${ds.length === 1 ? '' : 's'} out`)}${fig('What they had cost', cost, 'by the costing rule in App settings')}${fig(gain < 0 ? 'Loss' : 'Gain', Math.abs(gain), long > 0 ? `${esc(money(long, ccy))} of the gains on coins held over 12 months` : 'before any losses carried in or discount')}</div>
     <div class="muted" style="font-size:13px;margin-top:10px">${pending ? 'Some past prices are still arriving, so these may change. ' : ''}Left out: moves between your own vaults, vaults on a test network, and anything with no price${ccy ? ' in ' + esc(ccy) : ''}. Figures for an accountant, not advice.</div>${unread}`;
   if (failed.length) $('#acc-again').onclick = () => renderAccounting();
+  // what arrived, drawn like what left: by what the person said it was, with the ones not yet said listed to open
+  const ins = arrivalsIn(sc, y[1], y[2]);
+  arr.hidden = false;
+  if (!ins.length) arr.innerHTML = `<div class="label">What arrived in ${esc(y[0])}</div><div class="muted" style="font-size:14px">Nothing arrived from outside in ${esc(y[0])}.</div>`;
+  else { const worthOf = (a) => a.r.quote ? a.r.net / 1e8 * a.r.quote.price : null, unsaid = ins.filter(a => !a.kind);
+    const line = ([k, label]) => { const xs = ins.filter(a => a.kind === k); if (!xs.length) return ''; const ws = xs.map(worthOf), known = ws.every(w => w !== null);
+      return `<tr><td>${label}</td><td class="r">${sats(xs.length)}</td><td class="r" style="font-variant-numeric:tabular-nums">${sats(xs.reduce((n, a) => n + a.r.net, 0))} sats</td><td class="r" style="font-variant-numeric:tabular-nums">${known ? esc(money(ws.reduce((n, w) => n + w, 0), ccy)) : '\u2026'}</td></tr>`; };
+    arr.innerHTML = `<div class="label">What arrived in ${esc(y[0])}</div><table class="tbl" id="acc-arr-table"><thead><tr><th>What it was</th><th class="r">Payments</th><th class="r">Amount</th><th class="r">Worth as it arrived</th></tr></thead><tbody>${[['bought', 'Bought'], ['income', 'Earned or paid to me'], ['gift', 'Gift'], ['self', 'From my own wallet elsewhere'], ['', 'Not said yet']].map(line).join('')}</tbody></table>`
+      + (unsaid.length ? `<div class="muted" style="font-size:13.5px;margin-top:10px">${sats(unsaid.length)} not said yet. Open each to say what it was:</div><div class="tp-list" id="acc-arr-list" style="margin-top:0"></div>${unsaid.length > 12 ? `<div class="muted" style="font-size:13px">The first 12 are listed.</div>` : ''}` : `<div class="muted" style="font-size:13.5px;margin-top:10px">Every arrival in ${esc(y[0])} has been said.</div>`);
+    const al = $('#acc-arr-list');
+    for (const a of unsaid.slice(0, 12)) { const row = document.createElement('div'); row.className = 'tp';
+      row.innerHTML = `<div class="tp-what"><div><b>${esc(new Date(a.r.time * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }))}</b> \u00b7 ${sats(a.r.net)} sats into <b>${esc(a.vault)}</b>${labelOfIn(a.vault, a.r.txid) ? ' \u00b7 ' + esc(labelOfIn(a.vault, a.r.txid)) : ''}</div></div><div class="tp-act"><button type="button" class="btn small">Open it</button></div>`;
+      row.querySelector('button').onclick = () => { openVault(a.vault, 'activity'); openTx(a.r.txid); }; al.appendChild(row); } }
   todo.hidden = false;
   todo.innerHTML = `<div class="label">To finish for ${esc(y[0])}</div>` + (missing.length ? `<div class="muted" style="font-size:13.5px">${sats(missing.length)} of ${sats(ds.length)} payments out ${missing.length === 1 ? 'lacks' : 'lack'} a figure, so the totals above are not complete.</div><div class="tp-list" id="acc-list"></div>` : `<div class="muted" style="font-size:14px">Nothing to finish: every payment out in ${esc(y[0])} has a price and a cost.</div>`);
   const list = $('#acc-list');
