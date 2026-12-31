@@ -180,6 +180,134 @@ pub fn parse(text: &str) -> R<Statement> {
     Ok(Statement { source: "Wallet of Satoshi".into(), rows: out, credits, debits, fees, closes_at, imported: 0 })
 }
 
+// ---------- any other statement: the person says which column is which ----------
+/// Which column of someone else's CSV is which. Columns are counted from 0 in the file's own order.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Map {
+    pub date: usize,
+    pub amount: usize,
+    #[serde(default)] pub fee: Option<usize>,
+    /// a column that says in or out; without one, the sign of the amount says it
+    #[serde(default)] pub direction: Option<usize>,
+    #[serde(default)] pub memo: Option<usize>,
+    #[serde(default)] pub address: Option<usize>,
+    /// "sats" (whole numbers) or "btc" (decimals, up to eight places)
+    pub unit: String,
+    /// true when an outgoing amount already has its fee inside it
+    #[serde(default)] pub fee_in_amount: bool,
+    /// what to call where it came from
+    #[serde(default)] pub source: String,
+}
+/// What a file holds, for the person to map: its headings, its first rows, and a first guess from the headings.
+#[derive(Debug, Serialize)]
+pub struct Columns { pub known: bool, pub head: Vec<String>, pub sample: Vec<Vec<String>>, pub rows: usize, pub guess: Option<Map> }
+
+pub fn columns(text: &str) -> R<Columns> {
+    let text = text.trim_start_matches('\u{feff}');
+    let mut rows = csv_rows(text).into_iter().filter(|r| r.iter().any(|f| !f.trim().is_empty()));
+    let head: Vec<String> = rows.next().ok_or("the file is empty")?.iter().map(|h| h.trim().to_string()).collect();
+    let body: Vec<Vec<String>> = rows.collect();
+    let known = head == HEADER;
+    let low: Vec<String> = head.iter().map(|h| h.to_lowercase()).collect();
+    let find = |words: &[&str]| low.iter().position(|h| words.iter().any(|w| h.contains(w)));
+    let fee = find(&["fee"]);
+    let amount = low.iter().enumerate().position(|(i, h)| Some(i) != fee && ["amount", "value", "sats", "quantity", "btc"].iter().any(|w| h.contains(w)));
+    let guess = match (find(&["date", "time", "when"]), amount) {
+        (Some(date), Some(amount)) => {
+            let decimals = body.iter().take(50).any(|r| r.get(amount).map(|v| v.contains('.')).unwrap_or(false));
+            Some(Map { date, amount, fee, direction: find(&["type", "direction", "side", "kind"]), memo: find(&["description", "memo", "note", "label", "comment"]),
+                address: find(&["address", "invoice", "destination", "recipient"]), unit: if low[amount].contains("sat") || !decimals { "sats".into() } else { "btc".into() }, fee_in_amount: false, source: String::new() })
+        }
+        _ => None,
+    };
+    Ok(Columns { known, head, sample: body.iter().take(5).cloned().collect(), rows: body.len(), guess })
+}
+
+/// An amount as (negative?, sats). "sats": whole numbers, thousands separators allowed. "btc": read digit by digit.
+fn amount_in(s: &str, unit: &str) -> R<(bool, u64)> {
+    let t: String = s.trim().chars().filter(|c| !c.is_whitespace() && *c != ',' && *c != '_').collect();
+    let (neg, t) = match t.strip_prefix('-').or_else(|| t.strip_prefix('\u{2212}')) { Some(r) => (true, r.to_string()), None => (false, t.trim_start_matches('+').to_string()) };
+    if t.is_empty() { return Ok((false, 0)); }
+    let n = if unit == "btc" { sats(&t)? } else {
+        let whole = t.strip_suffix(".0").or_else(|| t.strip_suffix(".00")).unwrap_or(&t);
+        if !whole.chars().all(|c| c.is_ascii_digit()) { return Err(format!("'{}' is not a whole number of sats", s.trim())); }
+        whole.parse::<u64>().map_err(|_| format!("'{}' is too large", s.trim()))?
+    };
+    Ok((neg, n))
+}
+/// A date as unix seconds: 2024-03-01, 2024-03-01 10:20:30, 2024-03-01T10:20:30.5Z, with +10:00 or -0500 after it,
+/// or a count of seconds or milliseconds. A date written day/month/year or month/day/year is refused: the two cannot
+/// be told apart, and a guess would put payments in the wrong year's report.
+fn when_any(s: &str) -> R<u32> {
+    let t = s.trim();
+    if !t.is_empty() && t.chars().all(|c| c.is_ascii_digit()) {
+        let n: u64 = t.parse().map_err(|_| format!("'{t}' is not a date"))?;
+        let secs = if t.len() >= 12 { n / 1000 } else { n };
+        if (1_230_000_000..4_000_000_000).contains(&secs) { return Ok(secs as u32); }
+        return Err(format!("'{t}' is not a date"));
+    }
+    let bad = || format!("'{t}' is not a date this can read: write dates as YYYY-MM-DD, with an optional time");
+    if t.len() < 10 || t.as_bytes()[4] != b'-' || t.as_bytes()[7] != b'-' { return Err(bad()); }
+    let (date, rest) = t.split_at(10);
+    let rest = rest.trim_start_matches(|c| c == 'T' || c == ' ').trim();
+    // an offset from UTC at the end, if any
+    let (clock, offset) = if let Some(c) = rest.strip_suffix('Z').or_else(|| rest.strip_suffix(" UTC")) { (c.trim(), 0i64) } else if let Some(i) = rest.rfind(|c| c == '+' || c == '-') {
+        let (c, o) = rest.split_at(i); let digits: String = o[1..].chars().filter(|x| x.is_ascii_digit()).collect();
+        if digits.len() != 4 && digits.len() != 2 { return Err(bad()); }
+        let (h, m) = (digits[..2].parse::<i64>().map_err(|_| bad())?, if digits.len() == 4 { digits[2..].parse::<i64>().map_err(|_| bad())? } else { 0 });
+        (c.trim(), (h * 3600 + m * 60) * if o.starts_with('-') { -1 } else { 1 })
+    } else { (rest, 0) };
+    let clock = if clock.is_empty() { "00:00:00".to_string() } else if clock.matches(':').count() == 1 { format!("{clock}:00") } else { clock.to_string() };
+    let utc = when(&format!("{date}T{clock}Z")).map_err(|_| bad())? as i64 - offset;
+    u32::try_from(utc).map_err(|_| bad())
+}
+pub fn parse_mapped(text: &str, m: &Map) -> R<Statement> {
+    if m.unit != "sats" && m.unit != "btc" { return Err("say whether the amounts are in sats or in BTC".into()); }
+    let text = text.trim_start_matches('\u{feff}');
+    let mut rows = csv_rows(text).into_iter().filter(|r| r.iter().any(|f| !f.trim().is_empty()));
+    let head = rows.next().ok_or("the file is empty")?;
+    let cols = [Some(m.date), Some(m.amount), m.fee, m.direction, m.memo, m.address];
+    if let Some(c) = cols.iter().flatten().find(|c| **c >= head.len()) { return Err(format!("the file has {} columns, and column {} was asked for", head.len(), c + 1)); }
+    if m.date == m.amount { return Err("the date and the amount cannot be the same column".into()); }
+    let source = if m.source.trim().is_empty() { "Statement".to_string() } else { m.source.trim().chars().take(60).collect() };
+    let mut out = Vec::new();
+    for (n, r) in rows.enumerate() {
+        let line = n + 2;
+        let cell = |c: usize| r.get(c).map(|s| s.trim()).unwrap_or("");
+        let at = |e: String| format!("row {line}: {e}");
+        let time = when_any(cell(m.date)).map_err(at)?;
+        let (neg, amt) = amount_in(cell(m.amount), &m.unit).map_err(at)?;
+        let fee = match m.fee { Some(c) => amount_in(cell(c), &m.unit).map_err(at)?.1, None => 0 };
+        let credit = match m.direction {
+            Some(c) => { let w = cell(c).to_lowercase();
+                if ["credit", "receive", "deposit", "incoming", "buy", "bought"].iter().any(|k| w.contains(k)) || w == "in" { true }
+                else if ["debit", "send", "sent", "withdraw", "outgoing", "sell", "sold", "payment", "paid", "spend"].iter().any(|k| w.contains(k)) || w == "out" { false }
+                else { return Err(at(format!("'{}' does not say whether this came in or went out", cell(c)))); } }
+            None => !neg,
+        };
+        if amt == 0 && fee == 0 { continue; }   // a row that moved nothing
+        let address = m.address.map(cell).unwrap_or("");
+        let hash = payment_hash(address).unwrap_or_default();
+        let memo = m.memo.map(cell).unwrap_or("").to_string();
+        // what left the balance: the amount and its fee, unless the amount already has the fee inside it
+        let gone = if m.fee_in_amount { amt.max(fee) } else { amt.checked_add(fee).ok_or_else(|| at("the amount is too large".into()))? };
+        let id = hex::encode(Sha256::digest(format!("{source}|{}", r.iter().map(|f| f.trim()).collect::<Vec<_>>().join("|")).as_bytes()));
+        out.push(Row { id, time, credit, layer: if hash.is_empty() { "chain" } else { "lightning" }.into(),
+            net: if credit { amt as i64 } else { -(gone as i64) }, fee: if credit { 0 } else { fee.min(gone) },
+            address: if hash.is_empty() { address.to_lowercase() } else { String::new() }, hash, memo, pos: false,
+            kind: if credit { "received" } else { "paid" }.into() });
+    }
+    if out.is_empty() { return Err("the statement has no rows that moved anything".into()); }
+    out.sort_by_key(|r| (r.time, r.id.clone()));
+    let credits = out.iter().filter(|r| r.credit).map(|r| r.net as u64).sum();
+    let debits = out.iter().filter(|r| !r.credit).map(|r| (-r.net) as u64 - r.fee).sum();
+    let fees = out.iter().map(|r| r.fee).sum();
+    let closes_at = out.iter().map(|r| r.net).sum();
+    Ok(Statement { source, rows: out, credits, debits, fees, closes_at, imported: 0 })
+}
+/// The file as its own format, or as the person mapped it.
+pub fn read(text: &str, map: Option<&Map>) -> R<Statement> { match map { Some(m) => parse_mapped(text, m), None => parse(text) } }
+
 pub fn preview(st: &Statement) -> Preview {
     let mut bal = 0i64;
     let series = st.rows.iter().map(|r| { bal += r.net; (r.time, bal) }).collect();
@@ -285,5 +413,51 @@ mod tests {
         let e = parse("date,amount\n2026-01-01,1\n").unwrap_err();
         assert!(e.contains("not a Wallet of Satoshi statement") && e.contains("utcDate"), "{e}");
         assert!(parse("").is_err());
+    }
+
+    #[test]
+    fn a_mapped_statement_is_read_as_the_person_said() {
+        let csv = "When,Side,Amount (BTC),Fee (BTC),Note,To\n2024-03-01 10:00:00,Deposit,0.00100000,,first,\n2024-03-02T09:30:00+10:00,Withdrawal,0.00040000,0.00000500,\"rent, March\",bc1qEXAMPLE\n2024-03-03,Deposit,0,0,nothing,\n";
+        let c = columns(csv).unwrap();
+        assert!(!c.known); assert_eq!(c.rows, 3); assert_eq!(c.head[2], "Amount (BTC)");
+        let g = c.guess.unwrap();
+        assert_eq!((g.date, g.amount, g.fee, g.direction, g.memo, g.unit.as_str()), (0, 2, Some(3), Some(1), Some(4), "btc"));
+        let st = parse_mapped(csv, &Map { address: Some(5), source: "Example Exchange".into(), ..g }).unwrap();
+        assert_eq!(st.rows.len(), 2, "the row that moved nothing is left out");
+        assert_eq!((st.rows[0].net, st.rows[0].credit, st.rows[0].memo.as_str()), (100_000, true, "first"));
+        assert_eq!((st.rows[1].net, st.rows[1].fee, st.rows[1].credit), (-40_500, 500, false));
+        assert_eq!(st.rows[1].time - st.rows[0].time, 86400 + 23 * 3600 + 1800 - 10 * 3600 - 86400 + 0, "the offset is taken off: 09:30 at +10:00 is 23:30 UTC the day before");
+        assert_eq!(st.rows[1].address, "bc1qexample"); assert_eq!(st.rows[1].memo, "rent, March");
+        assert_eq!((st.credits, st.debits, st.fees, st.closes_at, st.source.as_str()), (100_000, 40_000, 500, 59_500, "Example Exchange"));
+        // the same file read twice gives the same rows, so a later export joins without doubling
+        assert_eq!(parse_mapped(csv, &Map { address: Some(5), source: "Example Exchange".into(), ..columns(csv).unwrap().guess.unwrap() }).unwrap().rows[1].id, st.rows[1].id);
+    }
+
+    #[test]
+    fn signed_amounts_in_sats_need_no_direction_column() {
+        let csv = "date,sats,fee\n1709287200,\"25,000\",0\n1709373600000,-10000,150\n";
+        let m = Map { date: 0, amount: 1, fee: Some(2), direction: None, memo: None, address: None, unit: "sats".into(), fee_in_amount: false, source: String::new() };
+        let st = parse_mapped(csv, &m).unwrap();
+        assert_eq!(st.rows.iter().map(|r| r.net).collect::<Vec<_>>(), vec![25_000, -10_150]);
+        assert_eq!(st.rows[1].time, 1_709_373_600, "milliseconds are read as milliseconds");
+        // the fee already inside the amount: the balance falls by the amount alone
+        let inside = parse_mapped(csv, &Map { fee_in_amount: true, ..m.clone() }).unwrap();
+        assert_eq!((inside.rows[1].net, inside.rows[1].fee, inside.debits), (-10_000, 150, 9_850));
+        assert_eq!(st.source, "Statement");
+    }
+
+    #[test]
+    fn what_cannot_be_read_is_refused_with_its_row() {
+        let m = Map { date: 0, amount: 1, fee: None, direction: None, memo: None, address: None, unit: "sats".into(), fee_in_amount: false, source: String::new() };
+        let e = parse_mapped("d,a\n03/04/2024,100\n", &m).unwrap_err();
+        assert!(e.starts_with("row 2:") && e.contains("YYYY-MM-DD"), "{e}");
+        assert!(parse_mapped("d,a\n2024-03-04,1.5\n", &m).unwrap_err().contains("not a whole number of sats"));
+        assert!(parse_mapped("d,a\n2024-03-04,0.123456789\n", &Map { unit: "btc".into(), ..m.clone() }).unwrap_err().contains("row 2"));
+        assert!(parse_mapped("d,a,t\n2024-03-04,5,maybe\n", &Map { direction: Some(2), ..m.clone() }).unwrap_err().contains("came in or went out"));
+        assert!(parse_mapped("d,a\n2024-03-04,5\n", &Map { fee: Some(9), ..m.clone() }).unwrap_err().contains("column 10"));
+        assert!(parse_mapped("d,a\n2024-03-04,5\n", &Map { unit: "usd".into(), ..m.clone() }).is_err());
+        assert!(parse_mapped("d,a\n2024-03-04,0\n", &m).unwrap_err().contains("no rows"));
+        // Wallet of Satoshi's own file is still known as itself
+        assert!(columns("utcDate,type,currency,amount,fees,address,description,pointOfSale\n").unwrap().known);
     }
 }

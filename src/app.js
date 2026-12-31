@@ -3304,38 +3304,78 @@ function paintExchangeSettings() {
   };
 }
 function stmtRow(id) { if (!vault || !vault.statement) return null; if (!vault._stmt) vault._stmt = Object.fromEntries((vault.statement.rows || []).map(r => [r.id, r])); return vault._stmt[id] || null; }
-let stmtText = '';
+let stmtText = '', stmtMap = null, stmtCols = null;
+const SM_ROLES = [['date', false], ['amount', false], ['direction', true], ['fee', true], ['memo', true], ['address', true]];
 $('#stmt-pick').onclick = async () => {
-  $('#stmt-note').textContent = ''; $('#stmt-preview').hidden = true;
+  $('#stmt-note').textContent = ''; $('#stmt-preview').hidden = true; $('#stmt-map').hidden = true; stmtMap = null; stmtCols = null;
   let text; try { text = await invoke('statement_pick'); } catch (e) { if (String(e) !== 'cancelled') $('#stmt-note').textContent = String(e); return; }
-  let p; try { p = await invoke('statement_preview', { text }); } catch (e) { $('#stmt-note').textContent = String(e); return; }
-  stmtText = text;
+  let c; try { c = await invoke('statement_columns', { text }); } catch (e) { $('#stmt-note').textContent = String(e); return; }
+  stmtText = text; stmtCols = c;
+  $('#stmt-n-check').textContent = c.known ? '2' : '3'; $('#stmt-n-keep').textContent = c.known ? '3' : '4';
+  if (c.known) return stmtPreview();
+  // not a format known by name: the person maps it, starting from a guess read off the headings
+  const opts = (optional, none) => (optional ? `<option value="">${none}</option>` : '<option value="" disabled>choose a column</option>') + c.head.map((h, i) => `<option value="${i}">${esc(h || `column ${i + 1}`)}</option>`).join('');
+  const NONE = { direction: 'no such column: the sign of the amount says it', fee: 'no fee column', memo: 'no description', address: 'no address or invoice' };
+  for (const [role, optional] of SM_ROLES) { const sel = $('#sm-' + role); sel.innerHTML = opts(optional, NONE[role]); const g = c.guess ? c.guess[role] : null; sel.value = g === null || g === undefined ? '' : String(g); }
+  $('#sm-unit').value = c.guess ? c.guess.unit : 'sats'; $('#sm-feein').value = '0'; $('#sm-source').value = '';
+  $('#stmt-sample').innerHTML = `<thead><tr>${c.head.map((h, i) => `<th>${esc(h || `column ${i + 1}`)}</th>`).join('')}</tr></thead><tbody>${c.sample.map(r => `<tr>${c.head.map((_, i) => `<td style="white-space:nowrap;max-width:220px;overflow:hidden;text-overflow:ellipsis">${esc(r[i] || '')}</td>`).join('')}</tr>`).join('')}</tbody>`;
+  $('#stmt-map').hidden = false;
+  stmtMapChanged();
+};
+function stmtMapRead() {
+  const n = (id) => { const v = $('#sm-' + id).value; return v === '' ? null : +v; };
+  if (n('date') === null || n('amount') === null) return null;
+  return { date: n('date'), amount: n('amount'), fee: n('fee'), direction: n('direction'), memo: n('memo'), address: n('address'), unit: $('#sm-unit').value, fee_in_amount: $('#sm-feein').value === '1', source: $('#sm-source').value.trim() };
+}
+async function stmtMapChanged() {
+  const m = stmtMapRead(), said = $('#stmt-map-said'); $('#sm-feein').disabled = $('#sm-fee').value === '';
+  if (!m) { stmtMap = null; $('#stmt-preview').hidden = true; said.innerHTML = '<span class="muted">Choose the column that says when each row happened and the one with its amount. The rest can be left out.</span>'; return; }
+  stmtMap = m; said.innerHTML = '<span class="muted">Reading the file that way\u2026</span>';
+  const ok = await stmtPreview();
+  if (stmtMap !== m) return;
+  if (ok === true) said.innerHTML = `<span class="ok"><b>Every row reads that way.</b></span> <span class="muted">${sats(stmtCols.rows)} rows in the file. Check the figures below against what you remember before keeping it.</span>`;
+  else said.innerHTML = `<span class="warn"><b>The file does not read that way.</b></span> ${esc(String(ok))}. Nothing has been kept.`;
+}
+for (const id of ['date', 'amount', 'unit', 'direction', 'fee', 'feein', 'memo', 'address']) $('#sm-' + id).addEventListener('change', stmtMapChanged);
+$('#sm-source').addEventListener('change', stmtMapChanged);
+// The file as it would be kept: true when it reads, or the reason it does not.
+async function stmtPreview() {
+  const mapped = !!stmtMap; let p;
+  try { p = await invoke('statement_preview', { text: stmtText, map: stmtMap }); } catch (e) { $('#stmt-preview').hidden = true; if (!mapped) $('#stmt-note').textContent = String(e); return e; }
   const day = t => new Date(t * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
   $('#stmt-facts').innerHTML = [
     ['Statement', `${esc(p.source)} · ${sats(p.rows)} rows`],
     ['Covers', `${day(p.first)} to ${day(p.last)}`],
-    ['Of which', `${sats(p.lightning)} Lightning · ${sats(p.chain)} on-chain${p.pos ? ` · ${sats(p.pos)} through the point of sale` : ''}${p.rewards ? ` · ${sats(p.rewards)} reward${p.rewards === 1 ? '' : 's'}` : ''}`],
+    ['Of which', `${sats(p.lightning)} Lightning · ${sats(p.chain)} ${mapped ? 'other' : 'on-chain'}${p.pos ? ` · ${sats(p.pos)} through the point of sale` : ''}${p.rewards ? ` · ${sats(p.rewards)} reward${p.rewards === 1 ? '' : 's'}` : ''}`],
     ['In', `${sats(p.credits)} sats`],
     ['Out', `${sats(p.debits)} sats, plus ${sats(p.fees)} sats in fees`],
   ].map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');
   const dust = Math.abs(p.closes_at) <= 100;
-  $('#stmt-recon').innerHTML = dust
+  $('#stmt-recon').innerHTML = mapped
+    ? (p.closes_at < 0 ? `<b>The rows take out more than they put in:</b> they leave ${sats(p.closes_at)} sats. A balance cannot go below zero, so a column is probably read the wrong way (in and out, the unit, or the fee), or the export starts part-way through.` : `<b>The rows leave ${sats(p.closes_at)} sats.</b> If that is what this wallet or account held at the end of the file, the columns are read right.`)
+    : dust
     ? `<b>✓ It reconciles.</b> In, less out, less the fees on what went out, leaves ${sats(p.closes_at)} sats — a closed wallet, read right.`
     : `<b>It does not close at zero:</b> the rows leave ${sats(p.closes_at)} sats. Either the export is partial or its fees read differently from Wallet of Satoshi’s. It can still be imported; the figure stays visible on the vault.`;
-  $('#stmt-recon').style.borderLeftColor = dust ? 'var(--signal)' : 'var(--no)';
+  $('#stmt-recon').style.borderLeftColor = (mapped ? p.closes_at >= 0 : dust) ? 'var(--signal)' : 'var(--no)';
   lineChart($('#stmt-chart'), { title: 'Balance, in sats', sub: 'What the wallet held, row by row. If this is the shape you remember, it is your wallet.', from: p.first, to: Math.max(p.last, p.first + 86400),
     series: [{ name: 'Balance', color: 'var(--series-value)', pts: p.series, step: true, area: true }], fmt: v => sats(Math.round(v)) + ' sats', fmtAxis: v => csats(v) });
-  $('#stmt-columns').textContent = 'utcDate → when (UTC) · type → in or out · currency → Lightning or on-chain · amount, fees → sats, read exactly from the decimal · address → the invoice (its payment hash is kept) or the bitcoin address · description → the row’s label · pointOfSale → a sale, counted as income. A payment’s fee was charged on top of it; a receipt’s fee is what the sender paid and was not deducted.';
-  if (!$('#stmt-name').value) $('#stmt-name').value = 'Wallet of Satoshi · custodial, closed';
+  const H = (i) => i === null || i === undefined ? null : (stmtCols.head[i] || `column ${i + 1}`);
+  $('#stmt-columns').textContent = mapped
+    ? [`${H(stmtMap.date)} → when`, `${H(stmtMap.amount)} → the amount, in ${stmtMap.unit === 'btc' ? 'BTC, read exactly from the decimal' : 'sats'}`, stmtMap.direction !== null ? `${H(stmtMap.direction)} → in or out` : 'the sign of the amount → in or out', stmtMap.fee !== null ? `${H(stmtMap.fee)} → the fee, ${stmtMap.fee_in_amount ? 'already inside an outgoing amount' : 'charged on top of an outgoing amount'}` : 'no fee read', stmtMap.memo !== null ? `${H(stmtMap.memo)} → the row’s label` : null, stmtMap.address !== null ? `${H(stmtMap.address)} → the address, or the invoice (its payment hash is kept)` : null].filter(Boolean).join(' · ') + '. A row that moved nothing is left out.'
+    : 'utcDate → when (UTC) · type → in or out · currency → Lightning or on-chain · amount, fees → sats, read exactly from the decimal · address → the invoice (its payment hash is kept) or the bitcoin address · description → the row’s label · pointOfSale → a sale, counted as income. A payment’s fee was charged on top of it; a receipt’s fee is what the sender paid and was not deducted.';
+  const usual = mapped ? `${stmtMap.source || 'Statement'} · from its history` : 'Wallet of Satoshi · custodial, closed';
+  if (!$('#stmt-name').value || $('#stmt-name').dataset.auto === $('#stmt-name').value) { $('#stmt-name').value = usual; $('#stmt-name').dataset.auto = usual; }
+  $('#stmt-name').placeholder = usual;
   $('#stmt-preview').hidden = false;
-};
+  return true;
+}
 $('#stmt-import').onclick = async () => {
   if (!stmtText) return toast('Choose the statement first');
-  const name = $('#stmt-name').value.trim() || 'Wallet of Satoshi · custodial, closed'   /* a statement added under an existing statement's name joins it, on purpose */;
+  const name = $('#stmt-name').value.trim() || $('#stmt-name').placeholder || 'Wallet of Satoshi · custodial, closed'   /* a statement added under an existing statement's name joins it, on purpose */;
   $('#stmt-import').disabled = true;
   try {
-    const [v, n] = await invoke('statement_import', { name, text: stmtText });
-    stmtText = ''; $('#stmt-preview').hidden = true;
+    const [v, n] = await invoke('statement_import', { name, text: stmtText, map: stmtMap });
+    stmtText = ''; stmtMap = null; $('#stmt-preview').hidden = true; $('#stmt-map').hidden = true;
     store = await invoke('store_get'); vault = store.vaults.find(x => x.name === v.name) || v; rememberVault(vault);
     toast(n ? `${sats(n)} row${n === 1 ? '' : 's'} kept. Nothing in this wallet can be spent; its history is here for the coins that left it.` : 'Already here: that statement added nothing new.', 8000);
     renderTabs(); paintNet(); show('home');
@@ -6351,7 +6391,7 @@ function restoreFresh() {
   if (typeof sparkResetEnrollment === 'function') sparkResetEnrollment();
   $$('#s-restore [id$="-note"], #s-restore [id$="-note-off"], #spark-words-count').forEach(n => { n.textContent = ''; });
   $('#restore-card').innerHTML = '<div class="muted">Nothing read yet.</div>';
-  if ($('#stmt-preview')) { stmtText = ''; $('#stmt-preview').hidden = true; }
+  if ($('#stmt-preview')) { stmtText = ''; stmtMap = null; $('#stmt-preview').hidden = true; $('#stmt-map').hidden = true; }
   if ($('#node-preview')) { nodeChecked = null; $('#node-preview').hidden = true; }
   const adv = $('#spark-words-adv'); if (adv) adv.open = false;
   restoreTab.now = 'keys';

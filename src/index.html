@@ -758,16 +758,32 @@
           </div>
           <div id="tab-statement" class="stack" hidden>
             <div class="sk-warn"><b>A wallet that no longer exists still shaped the coins you hold now.</b> Wallet of Satoshi closed its custodial wallet when it moved to self-custody and gave each person their history as a CSV. Read here, that history keeps the coins that left it into your other vaults their origin, their age and their cost. Nothing in it can be spent.</div>
-            <div class="sk-step"><div class="sk-num">1</div><div class="sk-lead"><b>Choose the statement.</b> <span class="muted" style="font-weight:400">The CSV file Wallet of Satoshi gave you. It is read on this computer and never leaves it.</span></div></div>
+            <div class="sk-step"><div class="sk-num">1</div><div class="sk-lead"><b>Choose the statement.</b> <span class="muted" style="font-weight:400">The CSV file Wallet of Satoshi gave you, or any other wallet's or exchange's CSV history. It is read on this computer and never leaves it.</span></div></div>
             <div class="row"><button class="btn primary" id="stmt-pick">Choose the CSV file…</button></div>
             <div class="muted" id="stmt-note" aria-live="polite"></div>
+            <div id="stmt-map" class="stack" hidden>
+              <div class="sk-step"><div class="sk-num">2</div><div class="sk-lead"><b>Say which column is which.</b> <span class="muted" style="font-weight:400">This file is not in a format the app knows by name, so nothing is assumed. The first rows are shown as they are in the file.</span></div></div>
+              <div style="overflow-x:auto"><table class="mtable" id="stmt-sample"></table></div>
+              <div class="grid2" style="gap:12px 18px;max-width:760px">
+                <div class="field"><label class="cap" for="sm-date">When it happened</label><select id="sm-date"></select></div>
+                <div class="field"><label class="cap" for="sm-amount">Amount</label><select id="sm-amount"></select></div>
+                <div class="field"><label class="cap" for="sm-unit">Amounts are in</label><select id="sm-unit"><option value="sats">sats (whole numbers)</option><option value="btc">BTC (decimals)</option></select></div>
+                <div class="field"><label class="cap" for="sm-direction">In or out</label><select id="sm-direction"></select></div>
+                <div class="field"><label class="cap" for="sm-fee">Fee</label><select id="sm-fee"></select></div>
+                <div class="field"><label class="cap" for="sm-feein">An outgoing amount</label><select id="sm-feein"><option value="0">has its fee charged on top</option><option value="1">already includes its fee</option></select></div>
+                <div class="field"><label class="cap" for="sm-memo">Description</label><select id="sm-memo"></select></div>
+                <div class="field"><label class="cap" for="sm-address">Address or invoice</label><select id="sm-address"></select></div>
+              </div>
+              <div class="field" style="max-width:420px"><label class="cap" for="sm-source">Where this statement is from</label><input id="sm-source" maxlength="60" placeholder="the wallet's or exchange's name"></div>
+              <div id="stmt-map-said" role="status" aria-live="polite" style="font-size:13.5px"></div>
+            </div>
             <div id="stmt-preview" class="stack" hidden>
-              <div class="sk-step"><div class="sk-num">2</div><div class="sk-lead"><b>Check it is your wallet.</b> <span class="muted" style="font-weight:400">What the file says, before anything is kept.</span></div></div>
+              <div class="sk-step"><div class="sk-num" id="stmt-n-check">2</div><div class="sk-lead"><b>Check it is your wallet.</b> <span class="muted" style="font-weight:400">What the file says, before anything is kept.</span></div></div>
               <dl class="tx-dl" id="stmt-facts"></dl>
               <div id="stmt-recon" class="sk-warn"></div>
               <div class="chart" id="stmt-chart"></div>
               <details class="adv"><summary>How the columns were read</summary><div class="muted" id="stmt-columns" style="font-size:13px"></div></details>
-              <div class="sk-step"><div class="sk-num">3</div><div class="sk-lead"><b>Name it and keep it.</b> <span class="muted" style="font-weight:400">Its moves to and from your other vaults are linked on the next refresh.</span></div></div>
+              <div class="sk-step"><div class="sk-num" id="stmt-n-keep">3</div><div class="sk-lead"><b>Name it and keep it.</b> <span class="muted" style="font-weight:400">Its moves to and from your other vaults are linked on the next refresh.</span></div></div>
               <div class="field"><div class="label">Call this vault</div><input id="stmt-name" placeholder="Wallet of Satoshi · custodial, closed" maxlength="60"></div>
               <div class="row"><button class="btn primary" id="stmt-import">Import the statement</button></div>
             </div>
