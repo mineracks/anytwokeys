@@ -46,7 +46,7 @@ async function syncPaint(force) {
   const card = $('#sync-card'); if (!card || !store || !lockInfo || !lockInfo.sealed) { if (card) card.hidden = true; return; }
   if (force || !syncInfo) { try { syncInfo = await invoke('sync_status'); } catch { return; } }
   card.hidden = false;
-  syncCheckPaint();
+  syncCheckPaint(); paintSyncRemoval();
   const on = syncInfo.on, enrolled = syncInfo.cards || [];
   const moved = /was replaced on another device/.test(syncPaint.err || '');   // this device must be shown a key again
   const rotating = on && !!syncPaint.rotating, removing = on ? syncPaint.removing : null;
@@ -92,9 +92,26 @@ async function syncPaint(force) {
 const syncFace = async () => { try { syncInfo = await invoke('sync_face_refresh', { on: syncInfo.face_refresh === false }); } catch (e) { fail(e); } syncPaint.sig = null; syncPaint(); };
 $('#sync-face').onclick = syncFace; $('#sync-face').onkeydown = (e) => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); syncFace(); } };
 $('#sync-rotate').onclick = () => { syncPaint.rotating = !syncPaint.rotating; syncPaint.removing = null; syncPaint.sig = null; syncPaint(); };
+// A sync that would take holdings away from this device stops first. The holdings are named and the person says
+// which it is: keep them (they go back to the host and the other devices), or remove them here too.
+function syncRemoval() {
+  const m = /would remove holdings from this device: (.*)\. Nothing has been changed here or on the host\. \[ids:([0-9a-f,]+)\]/.exec(syncPaint.err || '');
+  return m ? { names: m[1].split(', '), ids: m[2].split(',') } : null;
+}
+function paintSyncRemoval() {
+  const box = $('#sync-removal'), r = syncRemoval(); if (!box) return; box.hidden = !r; if (!r) { box._sig = null; return; }
+  const sig = r.ids.join(','); if (box._sig === sig) return; box._sig = sig;
+  box.innerHTML = `<div style="font-family:var(--display);font-weight:600">Sync has stopped: it would remove ${r.names.length === 1 ? 'a holding' : r.names.length + ' holdings'} from this device</div>
+    <div style="font-size:14px">${r.names.map(n => `<b>${esc(n)}</b>`).join(', ')} ${r.names.length === 1 ? 'is' : 'are'} here but no longer on the sync host, as if removed on another device. Nothing has been changed, here or there, and nothing will be until you choose.</div>
+    <div class="row" style="gap:8px;flex-wrap:wrap"><button type="button" class="btn primary" id="sync-keep">Keep ${r.names.length === 1 ? 'it' : 'them'}</button><button type="button" class="btn" id="sync-letgo">Remove ${r.names.length === 1 ? 'it' : 'them'} here too</button></div>
+    <div class="muted" style="font-size:13px">Keeping puts ${r.names.length === 1 ? 'it' : 'them'} back on the host and on your other devices. Removing takes ${r.names.length === 1 ? 'it' : 'them'} off this device; the coins are not touched, but this app will no longer show ${r.names.length === 1 ? 'it' : 'them'}.</div>`;
+  const decide = async (keep) => { try { const o = await invoke('sync_removal_decide', { ids: r.ids, keep }); syncPaint.err = ''; if (o.pulled) await syncArrived(); toast(keep ? 'Kept. Sync is running again.' : 'Removed here. Sync is running again.'); } catch (e) { syncPaint.err = String(e); if (!syncRemoval()) fail(e); } box._sig = null; syncPaint(true); };
+  $('#sync-keep').onclick = () => decide(true);
+  askTwice($('#sync-letgo'), `Remove ${r.names.join(', ')} from this device?`, 'Yes, remove here', () => decide(false));
+}
 $('#sync-now').onclick = async () => { const b = $('#sync-now'); b.disabled = true;
   try { const o = await invoke('sync_now'); syncPaint.err = ''; if (o.pulled) await syncArrived(); toast(o.pulled ? 'Synced: changes from another device are here' : o.pushed ? 'Synced: this device’s changes are on the host' : 'Already the same everywhere'); }
-  catch (e) { syncPaint.err = String(e); fail(e); }
+  catch (e) { syncPaint.err = String(e); if (!syncRemoval()) fail(e); }
   b.disabled = false; syncPaint(true); };
 askTwice($('#sync-off'), 'Stop syncing this profile on this device? It stays here as it is, and stays on the host and your other devices. A key can bring it back.', 'Stop syncing here', async () => { syncInfo = await invoke('sync_disable'); syncPaint.sig = null; syncPaint(true); });
 

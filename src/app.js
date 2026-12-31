@@ -3034,6 +3034,8 @@ async function paintAttention() {
   // a spend left waiting: asked of each vault only when the store holds one at all
   if (store.last_psbt && !store.last_message) { for (const v of store.vaults) { let st = null; try { st = await invoke('spend_ceremony', { name: v.name }); } catch { break; } if (st && st.ours) { items.push({ text: `<b>${esc(v.name)}</b> has a payment waiting for signatures: ${st.have} of ${st.need}${st.ready ? ', ready to send' : ''}.`, btn: 'Continue signing', go: () => openVault(v.name, 'sign') }); break; } } }
   if (me !== paintAttention.seq) return;
+  { const r = typeof syncRemoval === 'function' ? syncRemoval() : null;   // a sync that stopped rather than take holdings away
+    if (r) items.unshift({ text: `<b>Sync has stopped.</b> It would remove ${r.names.map(n => `<b>${esc(n)}</b>`).join(', ')} from this device. Nothing has been changed.`, btn: 'Decide', go: () => { paintSetSections.cur = 'profile'; show('settings'); } }); }
   const props = (transferView.proposals || []);
   if (props.length) { const names = [...new Set(props.flatMap(p => [p.pair.from, p.pair.to]))].filter(n => store.vaults.some(v => v.name === n)); items.push({ text: `<b>${sats(props.length)} possible transfer${props.length === 1 ? '' : 's'}</b> between your own vaults to confirm. Until then each side counts as a payment and a deposit.`, btn: 'Review', go: () => openVault(names[0], 'activity') }); }
   for (const [n, why] of Object.entries(paintAttention.failed || {})) if (store.vaults.some(v => v.name === n)) items.push({ text: `<b>${esc(n)}</b> could not be read: ${esc(why)}.`, btn: 'Open it', go: () => openVault(n) });

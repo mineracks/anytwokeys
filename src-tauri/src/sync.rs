@@ -340,6 +340,9 @@ pub struct State {
     #[serde(default)] pub retiring: Option<String>,
     /// files this device holds that the host does not have all of yet
     #[serde(default)] pub files_waiting: usize,
+    /// vaults (by what makes them the same vault anywhere) the person has agreed may be removed from this device by
+    /// the next sync; emptied once a sync has gone through
+    #[serde(default)] pub let_go: Vec<String>,
     /// The file this record was read from; never written down. It is only ever saved back there: a sync that began
     /// in one profile and ends after another was opened must not leave its key and its last-synced copy in the other.
     #[serde(skip)] pub from: Option<std::path::PathBuf>,
@@ -370,6 +373,18 @@ pub struct Outcome { pub pulled: bool, pub pushed: usize, pub last: u64, #[serde
 
 const OLDER: &str = "the sync host handed back an older copy of this profile than this device has already seen. Nothing was taken from it.";
 const DROPPED: &str = "the sync host no longer has a record this profile had there. Nothing was taken from it or sent to it.";
+
+pub const WOULD_REMOVE: &str = "this sync would remove holdings from this device";
+/// The vaults this device has that a merge would leave out: (what makes it the same vault anywhere, its name).
+pub fn lost_vaults(local: &Value, merged: &Value) -> Vec<(String, String)> {
+    let kept: std::collections::BTreeSet<String> = vaults_of(merged).into_iter().map(|(id, _)| id).collect();
+    vaults_of(local).into_iter().filter(|(id, _)| !kept.contains(id)).collect()
+}
+/// A base that no longer remembers these vaults: the next merge sees them as new on this device, so it keeps them
+/// here and puts them back on the host.
+pub fn forget_in_base(base: &mut Value, ids: &[String]) {
+    if let Some(Value::Array(vs)) = base.get_mut("vaults") { vs.retain(|v| !ids.contains(&vault_id(v))); }
+}
 
 /// One round: read the host, merge three ways, write what differs, take what arrived. `load`/`store` are the
 /// device's store as JSON; `store` is handed the merge of what came back with whatever changed here meanwhile.
@@ -407,6 +422,12 @@ pub async fn run(st: &mut State, now: u64, load: impl Fn() -> Result<Value, Stri
             for k in SYNCED { if let Some(v) = merge(k, base.and_then(|b| b.get(*k)), local0.get(*k), remote.get(*k), base.is_none()) { out.insert((*k).into(), v); } }
             Value::Object(out)
         };
+        // A merge that would take a vault away from this device is not carried out on the host's word alone. Nothing
+        // has been written yet, here or there: the round stops and names them, and the person says keep or remove.
+        let lost: Vec<(String, String)> = lost_vaults(&local0, &merged).into_iter().filter(|(id, _)| !st.let_go.contains(id)).collect();
+        if !lost.is_empty() {
+            return Err(format!("{WOULD_REMOVE}: {}. Nothing has been changed here or on the host. [ids:{}]", lost.iter().map(|(_, n)| n.as_str()).collect::<Vec<_>>().join(", "), lost.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>().join(",")));
+        }
         // write what differs from the host, the book first (it names the vaults that are about to arrive); a clash
         // means someone else wrote first: read again
         let want = objects(&keys, &merged);
@@ -443,7 +464,7 @@ pub async fn run(st: &mut State, now: u64, load: impl Fn() -> Result<Value, Stri
             if fin == now_local { return false; }
             apply(s, &fin); true
         })?;
-        st.base = merged; st.last = now;
+        st.base = merged; st.last = now; st.let_go.clear();
         st.seen = list(&st.url, &keys).await.map(|mut l| { l.retain(|name, _| is_record(name)); l }).unwrap_or_default();
         save_state(st)?;
         return Ok(Outcome { pulled, pushed, last: now, files: Files::default() });
@@ -925,5 +946,23 @@ mod tests {
         // leave the host as it was found
         for keys in [profile_keys(&root), pointer_keys(&secret)] { for name in rt.block_on(list(url, &keys)).unwrap().keys() { rt.block_on(del(url, &keys, name)).unwrap(); } assert!(rt.block_on(list(url, &keys)).unwrap().is_empty()); }
         crate::profiles::test_root(None); let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn a_merge_that_drops_a_vault_is_noticed_and_keeping_it_makes_it_new_again() {
+        let v = |d: &str, n: &str| serde_json::json!({ "descriptor": d, "ext": "", "created": 1, "name": n });
+        let local = serde_json::json!({ "vaults": [v("a", "Savings"), v("b", "Spending")] });
+        let merged = serde_json::json!({ "vaults": [v("a", "Savings renamed elsewhere")] });
+        let lost = lost_vaults(&local, &merged);
+        assert_eq!(lost.len(), 1); assert_eq!(lost[0].1, "Spending");
+        // a rename is the same vault: nothing is lost by it
+        assert!(lost_vaults(&local, &serde_json::json!({ "vaults": [v("a", "x"), v("b", "y")] })).is_empty());
+        // keeping: the base forgets it, so a three-way merge sees it as added here and keeps it
+        let mut base = local.clone();
+        forget_in_base(&mut base, &[lost[0].0.clone()]);
+        assert_eq!(vaults_of(&base).len(), 1);
+        let again = merge("vaults", base.get("vaults"), local.get("vaults"), merged.get("vaults"), false).unwrap();
+        let after = serde_json::json!({ "vaults": again });
+        assert!(lost_vaults(&local, &after).is_empty(), "the kept vault survives the merge");
     }
 }
