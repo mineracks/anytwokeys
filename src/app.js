@@ -5356,6 +5356,21 @@ function paintLossCase(sc, y) {
     try { store = await invoke('note_set', { name: holder.name, key: LOSS_REF, note: $('#acc-loss-ref').value.trim() }); $('#acc-loss-said').textContent = $('#acc-loss-ref').value.trim() ? 'Saved. It is printed on the report.' : 'Cleared.'; }
     catch (e) { $('#acc-loss-said').textContent = `Not saved: ${e}`; } };
 }
+// Privacy, as figures: of what this owner holds now, how much could be tied to them and by whom. The same
+// roll-up the report prints, shown as shares, with the way to say what the unclassified coins are.
+async function paintPrivacy(sc, me) {
+  const box = $('#acc-privacy');
+  if (!provReady()) await new Promise(r => provReady(r));
+  if (me !== renderAccounting.seq) return;
+  const names = sc.names.filter(n => store.vaults.some(v => v.name === n)), R = provRollup(names);
+  box.hidden = !R.n; if (!R.n) return;
+  const order = ['kyc', 'known', 'private', 'unknown'].filter(k => R.by[k]), ccy = fiatCcy(), now = names.map(n => txFacts[n] && txFacts[n].now).find(Boolean) || null;
+  const pct = (k) => R.by[k] / R.total * 100, un = R.by.unknown || 0;
+  box.innerHTML = `<div class="label">Privacy \u00b7 who can link what is held now</div>
+    <div style="display:flex;height:10px;border-radius:5px;overflow:hidden;border:1px solid var(--line)" role="img" aria-label="${esc(order.map(k => `${PROV_WORD[k]} ${pct(k).toFixed(0)} percent`).join(', '))}">${order.map((k, i) => `<span style="width:${pct(k)}%;background:var(--ink);opacity:${[0.85, 0.55, 0.3, 0.12][['kyc', 'known', 'private', 'unknown'].indexOf(k)]}"></span>`).join('')}</div>
+    <table class="tbl" id="acc-priv-table" style="margin-top:8px"><tbody>${order.map(k => `<tr><td><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:var(--ink);opacity:${[0.85, 0.55, 0.3, 0.12][['kyc', 'known', 'private', 'unknown'].indexOf(k)]};margin-right:8px"></span>${esc(PROV_WORD[k])}</td><td class="r">${pct(k).toFixed(1)}%</td><td class="r">${sats(R.by[k])} sats</td><td class="r">${now && ccy ? money(R.by[k] / 1e8 * now.price, ccy) : ''}</td></tr>`).join('')}</tbody></table>
+    <div class="muted" style="font-size:13.5px;margin-top:6px">${un ? `<b>${pct('unknown').toFixed(0)}% has not been classified.</b> Say where those coins came from on a vault\u2019s Coins tab and they are counted properly here.` : 'Every coin has been classified.'} A coin takes the worst status of what it was built from.</div>`;
+}
 async function renderAccounting() {
   const me = (renderAccounting.seq = (renderAccounting.seq || 0) + 1), said = $('#acc-said');
   const ents = (store.entities || []).filter(e => vaultsOf(e.id).some(v => v.network === 'mainnet' && hasPrice(v)));
@@ -5365,7 +5380,7 @@ async function renderAccounting() {
   who.hidden = !ents.length;   // one choice is not a choice
   const ent = accState.who === 'all' ? null : entityOf(accState.who), base = ent ? scopeOfEntity(ent) : scopeOfAll();
   const sc = { ...base, names: base.names.filter(n => { const v = store.vaults.find(x => x.name === n); return v && v.network === 'mainnet'; }) };
-  const figs = $('#acc-figs'), todo = $('#acc-todo'), reps = $('#acc-reports'), ysel = $('#acc-year'), arr = $('#acc-arrived'); arr.hidden = true; $('#acc-loss').hidden = true;
+  const figs = $('#acc-figs'), todo = $('#acc-todo'), reps = $('#acc-reports'), ysel = $('#acc-year'), arr = $('#acc-arrived'); arr.hidden = true; $('#acc-loss').hidden = true; $('#acc-privacy').hidden = true;
   if (!sc.names.length) { ysel.innerHTML = ''; ysel.disabled = true; said.textContent = ''; todo.hidden = reps.hidden = true;
     figs.innerHTML = `<div class="label">Gains and losses</div><div class="muted" style="font-size:14px">${store.vaults.length ? 'No vault on the main network is counted here, so there are no figures. Test-network vaults are never counted.' : 'Nothing is held here yet.'}</div>`; return; }
   if (sc.names.some(n => !txFacts[n])) figs.innerHTML = '<div class="label">Gains and losses</div><div class="muted" style="font-size:14px">Reading the vaults\u2026</div>';
@@ -5419,7 +5434,7 @@ async function renderAccounting() {
     row.querySelector('button').onclick = () => { openVault(d.vault, 'activity'); openTx(d.txid); }; list.appendChild(row); }
   reps.hidden = false;
   const attr = ent ? `data-scope="entity" data-id="${esc(ent.id)}"` : 'data-scope="all"';
-  paintLossCase(sc, y);
+  paintLossCase(sc, y); paintPrivacy(sc, me);
   reps.innerHTML = `<div class="label">Reports</div><div class="muted" style="font-size:13.5px">${missing.length ? `<span class="warn">${sats(missing.length)} to finish first:</span> a report saved now carries the gaps above.` : 'Ready: nothing is missing for this year.'}</div>
     <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn small" type="button" data-cgt-report ${attr}>Gains and losses report</button><button class="btn small" type="button" data-loss-report ${attr}>Stolen and lost report</button><button class="btn small" type="button" data-prov-report ${attr}>Who can link the coins</button><button class="btn small" type="button" id="acc-csv">This year as CSV</button></div><div class="muted saved-line" id="acc-csv-said" role="status"></div>`;
   $('#acc-csv').onclick = async () => {
