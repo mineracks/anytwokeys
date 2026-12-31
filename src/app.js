@@ -186,7 +186,7 @@ function show(name) {
   const inVault = vault && !APP_LEVEL.has(name);
   paintVtabs(name);
   $$('#vault-tabs .nav').forEach(n => n.classList.toggle('on', !!inVault && n.dataset.vault === vault.name));
-  $('#title').textContent = { overview: 'All vaults', home: vault ? vault.name : 'Vault', activity: 'Activity', send: 'Send', receive: 'Receive', coins: 'Coins', addresses: 'Addresses', vault: 'Vault settings', backup: 'Backup', keys: 'Keys', settings: 'App settings', places: 'Places', security: 'Security', accounting: 'Accounting', add: 'Add a holding', allact: 'Activity', recovery: 'Recovery', entities: 'Owners', allkeys: 'Keys', setup: 'New vault · enrol keys', restore: addGo.title || 'Restore a vault', sign: 'Sign', messages: 'Messages' }[name] || '';
+  $('#title').textContent = { overview: 'All vaults', home: vault ? vault.name : 'Vault', activity: 'Activity', send: 'Send', receive: 'Receive', coins: 'Coins', addresses: 'Addresses', vault: 'Vault settings', backup: 'Backup', keys: 'Keys', settings: 'App settings', places: 'Places', security: 'Security', accounting: 'Accounting', add: 'Add a holding', allact: 'Activity', recovery: 'Recovery', contacts: 'Saved addresses', entities: 'Owners', allkeys: 'Keys', setup: 'New vault · enrol keys', restore: addGo.title || 'Restore a vault', sign: 'Sign', messages: 'Messages' }[name] || '';
   $('#title-edit').hidden = !(name === 'home' && vault); $('#title-input').hidden = true; $('#title').hidden = false;
   if (name === 'own') $('#title').textContent = ownState.kind === 'split' ? 'Split coin' : 'Combine coins';
   if (name === 'entity') $('#title').textContent = (entityOf(entPage) || {}).name || 'Owner';
@@ -225,18 +225,19 @@ function show(name) {
   if (name === 'add') renderAdd();
   if (name === 'allact') renderAllAct();
   if (name === 'recovery') renderRecovery();
+  if (name === 'contacts') renderContacts();
   if (name === 'own') renderOwn();
   if (name === 'sign') renderSign();
   void first;
 }
 document.addEventListener('click', (e) => { const go = e.target.closest('[data-go]'); if (go) { if (go.dataset.k) { setup = { k: +go.dataset.k, n: +go.dataset.n, keys: [], network: store.settings.network }; } show(go.dataset.go); } });
 // where you are, and the way back: Vaults › this vault › Send › Sign
-const APP_LEVEL = new Set(['setup', 'restore', 'settings', 'overview', 'places', 'place', 'entities', 'entity', 'allkeys', 'security', 'accounting', 'add', 'allact', 'recovery']);
+const APP_LEVEL = new Set(['setup', 'restore', 'settings', 'overview', 'places', 'place', 'entities', 'entity', 'allkeys', 'security', 'accounting', 'add', 'allact', 'recovery', 'contacts']);
 let keyFrom = null, entPage = null, placePage = null;
 const entityOf = (id) => (store.entities || []).find(e => e.id === id) || null;
 function paintCrumbs(name) {
   const trail = [];
-  if (['setup', 'restore'].includes(name)) trail.push(store.vaults.length ? ['Add a holding', 'add'] : ['Vaults', null]);
+  if (['setup', 'restore'].includes(name)) trail.push(['Any Two Keys', null], ['Add a holding', 'add']);
   else if (name === 'keys' && recPage.kind === 'key' && keyFrom === 'allkeys') trail.push(['Security', 'security'], ['Keys', 'allkeys']);
   else if (!APP_LEVEL.has(name) && vault) {
     if (name !== 'home') trail.push([vault.name, 'home']);
@@ -247,10 +248,10 @@ function paintCrumbs(name) {
     if (name === 'keys' && recPage.kind === 'key') trail.push(['Keys', 'keys']);
   }
   if (['allkeys', 'places', 'place', 'recovery'].includes(name)) trail.push(['Security', 'security']);
-  else if (APP_LEVEL.has(name)) trail.push(['Any Two Keys', null]);
+  else if (APP_LEVEL.has(name) && !['setup', 'restore'].includes(name)) trail.push(['Any Two Keys', null]);
   if (name === 'entity') trail.push(['Owners', 'entities']);
   if (name === 'place') trail.push(['Places', 'places']);
-  const here = { home: '', send: 'Send', receive: 'Receive', backup: 'Backup', keys: recPage.kind === 'key' ? recPage.leaf : 'Keys', settings: 'App settings', places: 'Places', security: 'Security', accounting: 'Accounting', add: 'Add a holding', allact: 'Activity', recovery: 'Recovery', entities: 'Owners', allkeys: 'Keys', entity: (entityOf(entPage) || {}).name || 'Entity', place: ((store.places || []).find(p => p.id === placePage) || {}).name || 'Location', own: ownState.kind === 'split' ? 'Split coin' : 'Combine coins', setup: 'New vault', restore: 'Restore', sign: 'Sign', messages: 'Messages', tx: name === 'tx' && vault && txView.txid ? txShort() : '', coins: recPage.kind === 'coin' ? recPage.leaf : '', addresses: recPage.kind === 'addr' ? recPage.leaf : '' }[name] || '';
+  const here = { home: '', send: 'Send', receive: 'Receive', backup: 'Backup', keys: recPage.kind === 'key' ? recPage.leaf : 'Keys', settings: 'App settings', places: 'Places', security: 'Security', accounting: 'Accounting', add: 'Add a holding', allact: 'Activity', recovery: 'Recovery', contacts: 'Saved addresses', entities: 'Owners', allkeys: 'Keys', entity: (entityOf(entPage) || {}).name || 'Entity', place: ((store.places || []).find(p => p.id === placePage) || {}).name || 'Location', own: ownState.kind === 'split' ? 'Split coin' : 'Combine coins', setup: 'New vault', restore: addGo.title || 'Bring back a vault', sign: 'Sign', messages: 'Messages', tx: name === 'tx' && vault && txView.txid ? txShort() : '', coins: recPage.kind === 'coin' ? recPage.leaf : '', addresses: recPage.kind === 'addr' ? recPage.leaf : '' }[name] || '';
   const el = $('#crumbs'); el.hidden = !trail.length;
   // separators only BETWEEN crumbs: a screen with no name of its own (Home, Activity) used to end in a dangling ›
   const html = trail.map(([t, go]) => (go ? `<a tabindex="0" role="link" data-crumb="${go}">${esc(t)}</a>` : `<span>${esc(t)}</span>`)).join('<span class="sep">›</span>') + (here ? `<span class="sep sep-here">›</span><span class="here">${esc(here)}</span>` : '');
@@ -3441,7 +3442,9 @@ function renderBook() {
   $('#book').innerHTML =
     (own.length ? '<h4>Your own vaults · a fresh address every time</h4>' + own.map(v => `<button type="button" class="entry" data-own="${esc(v.name)}"><span class="nm">${esc(v.name)}</span><span class="ad">${v.chain_code ? 'next unused address' : 'its one fixed address'}</span><span class="ct">${v.threshold} of ${v.keys.length}</span></button>`).join('') : '')
     + '<h4>Saved addresses</h4>' + (saved.length ? saved.map(c => `<div class="rowwrap"><button type="button" class="entry" data-addr="${esc(c.address)}"><span class="nm">${esc(c.name)}</span><span class="ad" title="${esc(c.address)}">${esc(shortAddr(c.address))}</span><span class="ct">${c.used ? 'paid ' + c.used + (c.used === 1 ? ' time' : ' times') : 'not yet paid'}</span></button><button type="button" class="del" data-del="${esc(c.address)}" title="Remove from the address book">Remove</button></div>`).join('')
-      : '<div class="empty">None yet. Paste or scan an address, then “Save this address”.</div>');
+      : '<div class="empty">None yet. Paste or scan an address, then “Save this address”.</div>')
+    + '<button type="button" class="linkish" id="book-manage" style="margin:8px 12px 10px;font-size:13px">Rename, add or remove saved addresses\u2026</button>';
+  $('#book-manage').onclick = () => { closeBook(); show('contacts'); };
   $$('#book [data-del]').forEach(b => askTwice(b, 'Remove this address from the book? Payments already made are not affected.', 'Yes, remove', async () => { store = await invoke('contact_delete', { address: b.dataset.del, network: vault.network }); renderBook(); paintTo(); }));
 }
 $('#book').addEventListener('click', async (e) => {
@@ -3453,6 +3456,35 @@ $('#book').addEventListener('click', async (e) => {
 });
 $('#book-to').onclick = () => { const open = $('#book').hidden; if (open) renderBook(); $('#book').hidden = !open; $('#book-to').setAttribute('aria-expanded', String(open)); };
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#book').hidden) { closeBook(); $('#book-to').focus(); } });
+// ---------- Saved addresses, as a screen of their own: every network, found by name or address ----------
+function renderContacts() {
+  const q = ($('#ct-find').value || '').trim().toLowerCase(), all = (store.contacts || []).slice().sort((a, b) => a.name.localeCompare(b.name));
+  const hits = all.filter(c => !q || (c.name + ' ' + c.address).toLowerCase().includes(q.replace(/\s/g, '')) || c.name.toLowerCase().includes(q));
+  const day = (t) => t ? new Date(t * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+  $('#ct-count').textContent = !all.length ? '' : q ? `${sats(hits.length)} of ${sats(all.length)}` : `${sats(all.length)} saved`;
+  if (!$('#ct-net').dataset.set) { $('#ct-net').value = vault ? vault.network : store.settings.network; $('#ct-net').dataset.set = '1'; }
+  $('#ct-list').innerHTML = !all.length ? '<div class="sum-empty">Nothing saved yet. Save an address below, or on Send after pasting one.</div>'
+    : !hits.length ? '<div class="sum-empty">Nothing saved matches that.</div>'
+    : hits.map((c, i) => `<div class="tp ct-row" data-i="${i}" style="display:flex;gap:14px;align-items:flex-start;justify-content:space-between;padding:10px 0;border-top:1px solid var(--line);flex-wrap:wrap">
+        <div style="min-width:0;flex:1 1 320px"><div style="font-family:var(--display);font-weight:600" data-ct-name>${esc(c.name)}</div>
+          <div class="mono" style="font-size:12.5px;word-break:break-all;-webkit-user-select:text;user-select:text">${esc(chunked(c.address))}</div>
+          <div class="muted" style="font-size:12.5px">${esc(c.network)} \u00b7 ${c.used ? `paid ${sats(c.used)} time${c.used === 1 ? '' : 's'}${c.last_used ? ', last on ' + day(c.last_used) : ''}` : 'not yet paid'}${c.added ? ' \u00b7 saved ' + day(c.added) : ''}</div></div>
+        <div class="row" style="gap:6px;flex:0 0 auto"><button type="button" class="btn small" data-ct-rename>Rename</button><button type="button" class="btn small" data-ct-del>Remove</button></div></div>`).join('');
+  $$('#ct-list .ct-row').forEach(row => { const c = hits[+row.dataset.i];
+    row.querySelector('[data-ct-rename]').onclick = () => { const el = row.querySelector('[data-ct-name]'); if (el.querySelector('input')) return;
+      el.innerHTML = `<input maxlength="60" value="${esc(c.name)}" aria-label="Name for this address" style="max-width:320px">`; const inp = el.querySelector('input'); inp.focus(); inp.select();
+      const done = async (keep) => { if (done.ran) return; done.ran = true; const v = inp.value.trim(); if (keep && v && v !== c.name) { try { store = await invoke('contact_save', { name: v, address: c.address, network: c.network }); } catch (e) { fail(e); } } renderContacts(); };
+      inp.onkeydown = (e) => { if (e.key === 'Enter') done(true); if (e.key === 'Escape') { e.stopPropagation(); done(false); } }; inp.onblur = () => done(true); };
+    askTwice(row.querySelector('[data-ct-del]'), `Remove ${c.name} from the saved addresses? Payments already made are not affected.`, 'Yes, remove', async () => { try { store = await invoke('contact_delete', { address: c.address, network: c.network }); renderContacts(); } catch (e) { fail(e); } }); });
+}
+$('#ct-find').oninput = () => renderContacts();
+$('#ct-add').onclick = async () => {
+  const name = $('#ct-name').value.trim(), address = $('#ct-addr').value.trim(), said = $('#ct-said');
+  if (!name) { said.textContent = 'Give it a name first.'; $('#ct-name').focus(); return; }
+  if (!address) { said.textContent = 'Paste the address to save.'; $('#ct-addr').focus(); return; }
+  try { store = await invoke('contact_save', { name, address, network: $('#ct-net').value }); $('#ct-name').value = ''; $('#ct-addr').value = ''; said.textContent = `Saved ${name}.`; renderContacts(); }
+  catch (e) { said.textContent = `Not saved: ${e}`; }
+};
 // under the To field: who this address is, how often it has been paid, or the offer to save it
 function paintTo() {
   const who = $('#to-who'), a = $('#send-to').value.trim(); who.hidden = true; who.innerHTML = '';

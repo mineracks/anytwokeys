@@ -494,6 +494,17 @@
       </div>
     </section>
 
+    <section id="s-contacts" class="screen">
+      <div class="card"><div class="label">Saved addresses</div>
+        <div class="muted" style="font-size:13px">People and services you pay. A saved address is offered on Send, and a payment to it is labelled with its name. Removing one changes nothing about payments already made.</div>
+        <div class="row" style="gap:8px;margin-top:10px;flex-wrap:wrap"><input id="ct-find" placeholder="Find a name or address" spellcheck="false" style="flex:1 1 240px;max-width:420px"><span class="muted" id="ct-count" style="align-self:center;font-size:13px"></span></div>
+        <div id="ct-list" style="margin-top:6px"></div></div>
+      <div class="card"><div class="label">Save an address</div>
+        <div class="grid2"><div class="field"><div class="cap">Name</div><input id="ct-name" maxlength="60" placeholder="Who or what it pays"></div>
+          <div class="field"><div class="cap">Network</div><select id="ct-net" class="list-ctl-sel"><option value="mainnet">Mainnet</option><option value="signet">Signet</option></select></div></div>
+        <div class="field"><div class="cap">Address</div><input id="ct-addr" class="mono" spellcheck="false" placeholder="bc1q…"></div>
+        <div class="row"><button class="btn primary" type="button" id="ct-add">Save this address</button></div><div class="muted saved-line" id="ct-said" role="status" aria-live="polite"></div></div>
+    </section>
     <section id="s-recovery" class="screen">
       <div class="card" id="rec-gate" hidden></div>
       <div class="card" id="rec-main" hidden></div>
@@ -527,6 +538,7 @@
     </section>
 
     <section id="s-setup" class="screen">
+      <div class="row add-steps" style="justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap"><ol class="paysteps" id="steps-add-setup" aria-label="Steps of adding a holding" style="margin:0"><li data-step="1" class="done">What to add</li><li data-step="2" class="now" aria-current="step">Its details</li><li data-step="3">In the app</li></ol><button type="button" class="linkish" data-go="add" style="font-size:13px">Choose something else</button></div>
       <div class="split">
         <div style="display:flex;flex-direction:column;gap:14px">
           <div class="muted">Plug each security key in, or put the smart card in its reader, one at a time: the app makes a Bitcoin key inside it that never leaves it. Or add a signing device: a SeedSigner, Coldcard, Jade, Keystone and more hand over their key by QR code or a file.</div>
@@ -549,6 +561,7 @@
     </section>
 
     <section id="s-restore" class="screen">
+      <div class="row add-steps" style="justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap"><ol class="paysteps" id="steps-add-restore" aria-label="Steps of adding a holding" style="margin:0"><li data-step="1" class="done">What to add</li><li data-step="2" class="now" aria-current="step">Its details</li><li data-step="3">In the app</li></ol><button type="button" class="linkish" data-go="add" style="font-size:13px">Choose something else</button></div>
       <div class="grid2 alone" id="restore-grid" style="align-items:start">
         <div style="display:flex;flex-direction:column;gap:14px">
           <div class="tabs"><div class="on" data-tab="keys">From the keys</div><div data-tab="scan">Scan the sheet</div><div data-tab="paste">Paste the line</div><div data-tab="muun">From a Muun kit</div><div data-tab="spark">From a Spark wallet</div><div data-tab="liquid">From a Liquid wallet</div><div data-tab="statement">From a statement</div><div data-tab="exchange">From an exchange</div><div data-tab="node">From a Lightning node</div></div>
