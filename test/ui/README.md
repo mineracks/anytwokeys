@@ -10,3 +10,11 @@ app. Nothing real is touched: no profile, no key, no network. A command a test d
 
 `phone.cjs` checks a list of screens for overflow at 390 px. What these cannot show: the real keys, Touch ID,
 save dialogs, sync between two devices. The Rust side has its own tests (`cargo test --lib` in `src-tauri`).
+
+`shot.cjs` takes one screenshot, for looking at a screen while changing it:
+
+    S=/tmp/shots NODE_PATH=test/ui/shim PW_EXE=<chrome-headless-shell> node test/ui/shot.cjs "show('receive')" recv
+
+The older Python suites (`test/ui-*.py`, WebKit) need a Python with Playwright: `python3 -m venv test/.venv`,
+`test/.venv/bin/pip install playwright`, `test/.venv/bin/playwright install webkit`, then
+`test/.venv/bin/python test/ui-sign.py <outdir>`.

@@ -3434,13 +3434,18 @@ async function drawAddress(chosen) {
     for (const k of choices.list) { const b = document.createElement('button'); b.type = 'button'; b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', k === mode ? 'true' : 'false'); b.dataset.kind = k; b.textContent = KIND_WORDS[k] || k; b.onclick = () => { receiveMode[vault.name] = k; drawAddress(); }; seg.appendChild(b); }
   }
   const me = vault.name;
+  // The mark beside the note is a caution, so it shows only when the note is one: an address that could not be read,
+  // one already used, a vault with a single address. A fresh address is the ordinary case and carries no mark.
+  const say = (html, caution) => { $('#addr-note').innerHTML = html; $('#addr-note-ic').style.display = caution ? '' : 'none'; };
+  $('#addr-label').textContent = mode === 'sp' ? 'Silent payment address' : vault.watch ? 'This wallet\u2019s address' : 'Your vault address';
+  $('#recv-when').hidden = mode === 'sp';   // a silent payment is found by the read, block by block: its own note says when
   drawAddress.plain = mode === 'sp';   // a silent payment address is given as it is, with no amount in its code
   // The vault could not be read, so which address is the next unused one is not known. The vault's first address is
   // not offered as if it were: it may have been used, and handing it out again joins the two payments for all to see.
   const fixed = !vault.chain_code && !vault.ext && !vault.watch && vault.keys.length > 0;   // one address, made before rotating ones: it is the address whatever the server says
   if (!chosen && vault._receive === undefined && mode !== 'sp' && !fixed) {
     $('#addr-text').textContent = ''; $('#addr-qr').innerHTML = ''; $('#copy-addr').disabled = true; paintRecvQr();
-    $('#addr-note').innerHTML = `<b style="font-family:var(--display);font-weight:600">The next unused address is not known.</b> This vault could not be read just now, so the app cannot tell which of its addresses have been used. <button type="button" class="linkish" id="recv-retry">Try again</button>`;
+    say(`<b style="font-family:var(--display);font-weight:600">The next unused address is not known.</b> This ${vault.watch ? 'wallet' : 'vault'} could not be read just now, so the app cannot tell which of its addresses have been used. <button type="button" class="linkish" id="recv-retry">Try again</button>`, true);
     $('#recv-retry').onclick = () => { $('#addr-note').textContent = 'Reading the vault\u2026'; drawAddress(); };
     return;
   }
@@ -3449,23 +3454,27 @@ async function drawAddress(chosen) {
   if (mode === 'sp') { try { addr = await invoke('sp_address', { name: me }); } catch (e) {
     if (!vault || vault.name !== me) return;   // no address is better than a wrong or stale one
     $('#addr-text').textContent = ''; $('#addr-qr').innerHTML = ''; $('#copy-addr').disabled = true;
-    $('#addr-note').innerHTML = `<b style="font-family:var(--display);font-weight:600">The silent payment address could not be worked out.</b> ${esc(String(e))} <button type="button" class="linkish" id="recv-retry">Try again</button>`;
+    say(`<b style="font-family:var(--display);font-weight:600">The silent payment address could not be worked out.</b> ${esc(String(e))} <button type="button" class="linkish" id="recv-retry">Try again</button>`, true);
     $('#recv-retry').onclick = () => drawAddress(); return; } }
   else if (mode && mode !== vault.watch.kinds[0]) { try { addr = await invoke('vault_address_kind', { name: me, kind: mode }); } catch (e) { fail(e); } }
   if (!vault || vault.name !== me) return;
   $('#addr-text').textContent = addr; paintRecvQr();
   if (mode === 'sp') {
-    $('#addr-note').innerHTML = `<b style="font-family:var(--display);font-weight:600">This wallet's silent payment address.</b> Give it when the sender's wallet can pay silent payments: the coins arrive as taproot outputs only this wallet's scan key can find, so nothing on the chain links them to this wallet or to each other, and the same address serves every payment. They show here once the read has reached the block they are in.`;
+    say(`<b style="font-family:var(--display);font-weight:600">This wallet's silent payment address.</b> Give it when the sender's wallet can pay silent payments: the coins arrive as taproot outputs only this wallet's scan key can find, so nothing on the chain links them to this wallet or to each other, and the same address serves every payment. They show here once the read has reached the block they are in.`, false);
     const qr = qrcode(0, 'M'); qr.addData(addr); qr.make(); $('#addr-qr').innerHTML = qr.createSvgTag({ cellSize: 3, margin: 2, scalable: true });
     return;
   }
-  $('#addr-note').innerHTML = chosen && !chosen.current
+  const n = vault.keys.length, who = n === 1 ? 'Its one key' : `Any ${vault.threshold} of its ${n} keys`;
+  const caution = chosen && !chosen.current ? !chosen.future : !vault._rotating;
+  say(chosen && !chosen.current
     ? `<b style="font-family:var(--display);font-weight:600">${chosen.chain === 'change' ? 'Change' : 'Receive'} address ${fmtIndex(chosen.index).replace('change ', '')}${chosen.future ? ', ahead of the next unused one' : ''}.</b> ${chosen.future ? 'Fine to hand out now; the scan will find it as long as it is within the gap limit of the last one used.' : 'Already used. Paying it again works, but links the payments together on the chain.'} <a href="#" id="addr-back">Back to the next unused</a>`
     : vault._rotating && vault.watch
     ? `<b style="font-family:var(--display);font-weight:600">Fresh address, #${vault._receiveIndex}${mode ? ', ' + (KIND_WORDS[mode] || mode).split(' \u00b7')[0].toLowerCase() : ''}.</b> Every deposit gets its own. The wallet that holds the keys derives the same one, so it will see what arrives here${vault.watch.kinds.length > 1 ? ' \u2014 if it uses this kind of address; a wallet watched from a plain xpub is watched for every kind, and only that wallet knows which it hands out' : ''}.`
     : vault._rotating
-    ? `<b style="font-family:var(--display);font-weight:600">Fresh address, #${vault._receiveIndex}.</b> Every deposit gets its own. Any two cards can still spend all of them: the app derives each address from the card keys and the vault's chain code, and the recovery line carries both.`
-    : `<b style="font-family:var(--display);font-weight:600">This vault has one address.</b> It was made before rotating addresses existed, so every deposit lands here and anyone who knows it sees its whole history.`;
+    ? `<b style="font-family:var(--display);font-weight:600">Fresh address, #${vault._receiveIndex}.</b> Every deposit gets its own. ${who} can still spend all of them: ${vault.ext
+        ? `each address comes from ${n === 1 ? 'the key\u2019s extended public key' : 'the keys\u2019 extended public keys'} by the standard rule (BIP 32), so ${n === 1 ? 'the signing device derives' : 'the signing devices derive'} the same one, and the wallet descriptor on Keys carries what finds them all.`
+        : `the app derives each address from the ${n === 1 ? 'key' : 'keys'} and the vault's chain code, and the recovery line carries both.`}`
+    : `<b style="font-family:var(--display);font-weight:600">This vault has one address.</b> It was made before rotating addresses existed, so every deposit lands here and anyone who knows it sees its whole history.`, caution);
   paintRecvQr();
   paintReceiveProv(addr);
   const back = $('#addr-back'); if (back) back.onclick = (e) => { e.preventDefault(); drawAddress(); };

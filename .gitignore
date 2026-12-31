@@ -7,3 +7,4 @@ icon.svg.png
 .DS_Store
 __pycache__/
 src-tauri/gen/android/buildSrc/.kotlin/
+test/.venv/
