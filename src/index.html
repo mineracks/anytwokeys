@@ -96,6 +96,7 @@
 <div class="side" id="side"><button type="button" class="linkish" id="side-close">Close</button>
   <div class="brand"><svg width="26" height="26"><use href="#ring"/></svg>Any Two Keys</div>
   <div class="nav" data-go="overview" id="nav-overview"><svg><use href="#i-overview"/></svg>All vaults</div>
+  <div class="nav" data-go="allact"><svg><use href="#i-activity"/></svg>Activity</div>
   <div class="nav" data-go="entities"><svg><use href="#i-entity"/></svg>Owners</div>
   <div class="nav" data-go="security"><svg><use href="#i-keys"/></svg>Security</div>
   <div class="nav" data-go="accounting"><svg><use href="#i-book"/></svg>Accounting</div>
@@ -434,6 +435,23 @@
     <section id="s-entity" class="screen">
       <div class="card" id="entity-card"></div>
       <div class="card" id="ent-summary"></div>
+    </section>
+
+    <section id="s-allact" class="screen">
+      <div class="card">
+        <div class="row" style="gap:12px;align-items:center;flex-wrap:wrap">
+          <input id="aa-find" placeholder="Find a label, note, amount, date, vault or id" autocomplete="off" spellcheck="false" aria-label="Find a transaction" style="max-width:340px;flex-grow:1">
+          <select id="aa-vault" class="list-ctl-sel" aria-label="Vault"></select>
+          <select id="aa-year" class="list-ctl-sel" aria-label="Year"></select>
+          <span class="muted" id="aa-count" style="font-size:13px"></span>
+        </div>
+        <div class="seg" id="aa-who" role="radiogroup" aria-label="Owner" hidden style="margin-top:10px;flex-wrap:wrap;align-self:flex-start"></div>
+        <div class="seg" id="aa-show" role="radiogroup" aria-label="Show" style="margin-top:10px;flex-wrap:wrap;align-self:flex-start"></div>
+        <div id="aa-bulk" hidden class="row" style="gap:10px;align-items:center;flex-wrap:wrap;margin-top:12px;padding:10px 12px;border:1px solid var(--gold);border-radius:8px;background:var(--gold-soft)"><b id="aa-bulk-n" style="font-family:var(--display)"></b><input id="aa-bulk-label" placeholder="One label for the ticked rows" autocomplete="off" style="max-width:300px;flex-grow:1" aria-label="Label for the ticked rows"><button type="button" class="btn small primary" id="aa-bulk-go">Label them</button><button type="button" class="linkish" id="aa-bulk-clear">Untick all</button></div>
+        <div class="muted" id="aa-said" role="status" style="font-size:13.5px;margin-top:8px" hidden></div>
+        <table class="act" id="aa-table" style="margin-top:12px"><thead><tr><th style="width:28px"><input type="checkbox" id="aa-all" aria-label="Tick every row shown" style="width:auto;min-height:0"></th><th>When</th><th>What</th><th>Vault</th><th class="r">Amount</th><th>What it was</th></tr></thead><tbody id="aa-rows"></tbody></table>
+        <div class="row actfoot"><span class="muted" style="font-size:13px;flex-grow:1" id="aa-foot"></span><button class="btn small" id="aa-csv" type="button" hidden>Save as CSV</button><button class="btn small" id="aa-more" type="button" hidden>Show more</button></div>
+      </div>
     </section>
 
     <section id="s-add" class="screen">

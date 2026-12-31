@@ -179,7 +179,7 @@ function show(name) {
   const inVault = vault && !APP_LEVEL.has(name);
   paintVtabs(name);
   $$('#vault-tabs .nav').forEach(n => n.classList.toggle('on', !!inVault && n.dataset.vault === vault.name));
-  $('#title').textContent = { overview: 'All vaults', home: vault ? vault.name : 'Vault', activity: 'Activity', send: 'Send', receive: 'Receive', coins: 'Coins', addresses: 'Addresses', vault: 'Vault settings', backup: 'Backup', keys: 'Keys', settings: 'App settings', places: 'Places', security: 'Security', accounting: 'Accounting', add: 'Add a holding', entities: 'Owners', allkeys: 'Keys', setup: 'New vault · enrol keys', restore: addGo.title || 'Restore a vault', sign: 'Sign', messages: 'Messages' }[name] || '';
+  $('#title').textContent = { overview: 'All vaults', home: vault ? vault.name : 'Vault', activity: 'Activity', send: 'Send', receive: 'Receive', coins: 'Coins', addresses: 'Addresses', vault: 'Vault settings', backup: 'Backup', keys: 'Keys', settings: 'App settings', places: 'Places', security: 'Security', accounting: 'Accounting', add: 'Add a holding', allact: 'Activity', entities: 'Owners', allkeys: 'Keys', setup: 'New vault · enrol keys', restore: addGo.title || 'Restore a vault', sign: 'Sign', messages: 'Messages' }[name] || '';
   $('#title-edit').hidden = !(name === 'home' && vault); $('#title-input').hidden = true; $('#title').hidden = false;
   if (name === 'own') $('#title').textContent = ownState.kind === 'split' ? 'Split coin' : 'Combine coins';
   if (name === 'entity') $('#title').textContent = (entityOf(entPage) || {}).name || 'Entity';
@@ -216,13 +216,14 @@ function show(name) {
   if (name === 'security') renderSecurity();
   if (name === 'accounting') renderAccounting();
   if (name === 'add') renderAdd();
+  if (name === 'allact') renderAllAct();
   if (name === 'own') renderOwn();
   if (name === 'sign') renderSign();
   void first;
 }
 document.addEventListener('click', (e) => { const go = e.target.closest('[data-go]'); if (go) { if (go.dataset.k) { setup = { k: +go.dataset.k, n: +go.dataset.n, keys: [], network: store.settings.network }; } show(go.dataset.go); } });
 // where you are, and the way back: Vaults › this vault › Send › Sign
-const APP_LEVEL = new Set(['setup', 'restore', 'settings', 'overview', 'places', 'place', 'entities', 'entity', 'allkeys', 'security', 'accounting', 'add']);
+const APP_LEVEL = new Set(['setup', 'restore', 'settings', 'overview', 'places', 'place', 'entities', 'entity', 'allkeys', 'security', 'accounting', 'add', 'allact']);
 let keyFrom = null, entPage = null, placePage = null;
 const entityOf = (id) => (store.entities || []).find(e => e.id === id) || null;
 function paintCrumbs(name) {
@@ -241,7 +242,7 @@ function paintCrumbs(name) {
   else if (APP_LEVEL.has(name)) trail.push(['Any Two Keys', null]);
   if (name === 'entity') trail.push(['Owners', 'entities']);
   if (name === 'place') trail.push(['Places', 'places']);
-  const here = { home: '', send: 'Send', receive: 'Receive', backup: 'Backup', keys: recPage.kind === 'key' ? recPage.leaf : 'Keys', settings: 'App settings', places: 'Places', security: 'Security', accounting: 'Accounting', add: 'Add a holding', entities: 'Owners', allkeys: 'Keys', entity: (entityOf(entPage) || {}).name || 'Entity', place: ((store.places || []).find(p => p.id === placePage) || {}).name || 'Location', own: ownState.kind === 'split' ? 'Split coin' : 'Combine coins', setup: 'New vault', restore: 'Restore', sign: 'Sign', messages: 'Messages', tx: name === 'tx' && vault && txView.txid ? txShort() : '', coins: recPage.kind === 'coin' ? recPage.leaf : '', addresses: recPage.kind === 'addr' ? recPage.leaf : '' }[name] || '';
+  const here = { home: '', send: 'Send', receive: 'Receive', backup: 'Backup', keys: recPage.kind === 'key' ? recPage.leaf : 'Keys', settings: 'App settings', places: 'Places', security: 'Security', accounting: 'Accounting', add: 'Add a holding', allact: 'Activity', entities: 'Owners', allkeys: 'Keys', entity: (entityOf(entPage) || {}).name || 'Entity', place: ((store.places || []).find(p => p.id === placePage) || {}).name || 'Location', own: ownState.kind === 'split' ? 'Split coin' : 'Combine coins', setup: 'New vault', restore: 'Restore', sign: 'Sign', messages: 'Messages', tx: name === 'tx' && vault && txView.txid ? txShort() : '', coins: recPage.kind === 'coin' ? recPage.leaf : '', addresses: recPage.kind === 'addr' ? recPage.leaf : '' }[name] || '';
   const el = $('#crumbs'); el.hidden = !trail.length;
   // separators only BETWEEN crumbs: a screen with no name of its own (Home, Activity) used to end in a dangling ›
   const html = trail.map(([t, go]) => (go ? `<a tabindex="0" role="link" data-crumb="${go}">${esc(t)}</a>` : `<span>${esc(t)}</span>`)).join('<span class="sep">›</span>') + (here ? `<span class="sep sep-here">›</span><span class="here">${esc(here)}</span>` : '');
@@ -5092,6 +5093,96 @@ function openKeyFromApp(pub) {
   keyFrom = 'allkeys'; vault = store.vaults.find(v => v.name === home.name) || home;
   show('keys'); openKeyCard(pub);
 }
+// ---------- Activity across the whole profile: every vault's payments in one list ----------
+// One row per payment; a move between the person's own vaults is one row (the side it left), not two. Rows can be
+// narrowed by owner, vault, year and words, ticked and labelled together, and saved as they are shown.
+const aaState = { who: 'all', vault: '', year: '', show: 'all', shown: 60, sel: new Set(), rows: [], hits: [] };
+const AA_KIND = { sold: 'Sold or converted', spent: 'Spent on something', gift: 'Gift', self: 'My own wallet elsewhere', stolen: 'Stolen', lost: 'Lost', bought: 'Bought', income: 'Earned or paid to me' };
+function aaBuild(names) {
+  const out = [];
+  for (const name of names) { const f = txFacts[name]; if (!f) continue; const L = vaultLedger(name);
+    for (const r of Object.values(f.rows || {})) { if (r.net == null) continue;
+      const peers = (f.transfers || {})[r.txid], move = !!peers || !!transferText(f, r.txid);
+      if (peers && r.net > 0 && peers.some(p => names.includes(p))) continue;   // the arriving side of a move already listed where it left
+      const kind = r.net < 0 ? ((L && L.realised[r.txid] && L.realised[r.txid].kind) || '') : arrivalOf(name, r.txid);
+      out.push({ name, r, id: name + '\u0000' + r.txid, label: labelOfIn(name, r.txid), move, peers: peers || [], what: move ? (peers ? 'Move to ' + peers.join(', ') : 'Move between your own') : (AA_KIND[kind] || ''), said: move || !!kind }); } }
+  return out.sort((a, b) => (b.r.time || 9e12) - (a.r.time || 9e12));
+}
+async function renderAllAct() {
+  const me = (renderAllAct.seq = (renderAllAct.seq || 0) + 1), foot = $('#aa-foot');
+  const ents = (store.entities || []).filter(e => vaultsOf(e.id).length);
+  if (aaState.who !== 'all' && !ents.some(e => e.id === aaState.who)) aaState.who = 'all';
+  const who = $('#aa-who'); who.hidden = !ents.length; who.innerHTML = '';
+  for (const [id, label] of [['all', 'Every owner'], ...ents.map(e => [e.id, e.name])]) { const b = document.createElement('button'); b.type = 'button'; b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', id === aaState.who ? 'true' : 'false'); b.dataset.who = id; b.textContent = label; b.onclick = () => { aaState.who = id; aaState.vault = ''; aaState.shown = 60; renderAllAct(); }; who.appendChild(b); }
+  const vs = store.vaults.filter(v => aaState.who === 'all' || v.entity === aaState.who), names = vs.map(v => v.name);
+  if (aaState.vault && !names.includes(aaState.vault)) aaState.vault = '';
+  $('#aa-vault').innerHTML = `<option value="">Every vault</option>` + names.map(n => `<option value="${esc(n)}"${n === aaState.vault ? ' selected' : ''}>${esc(n)}</option>`).join('');
+  if (!store.vaults.length) { $('#aa-rows').innerHTML = '<tr><td colspan="6" class="muted">Nothing is held here yet, so there is nothing to list.</td></tr>'; foot.textContent = ''; return; }
+  if (names.some(n => !txFacts[n])) $('#aa-rows').innerHTML = '<tr><td colspan="6" class="muted">Reading the vaults\u2026</td></tr>';
+  const failed = await loadFacts(names, (t) => { if (me === renderAllAct.seq) foot.textContent = t; });
+  if (me !== renderAllAct.seq) return;
+  renderAllAct.failed = failed; aaState.rows = aaBuild(names.filter(n => txFacts[n]));
+  const years = [...new Set(aaState.rows.filter(x => x.r.time).map(x => new Date(x.r.time * 1000).getFullYear()))].sort((a, b) => b - a);
+  if (aaState.year && !years.includes(+aaState.year)) aaState.year = '';
+  $('#aa-year').innerHTML = `<option value="">Every year</option>` + years.map(y => `<option value="${y}"${String(y) === aaState.year ? ' selected' : ''}>${y}</option>`).join('');
+  paintAllAct();
+}
+function paintAllAct() {
+  const q = ($('#aa-find').value || '').trim().toLowerCase(), digits = q.replace(/[,\s]/g, ''), st = aaState;
+  const show = $('#aa-show'); show.innerHTML = '';
+  for (const [k, label] of [['all', 'All'], ['in', 'In'], ['out', 'Out'], ['move', 'Moves'], ['bare', 'No label yet'], ['unsaid', 'Not said what it was']]) { const b = document.createElement('button'); b.type = 'button'; b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', k === st.show ? 'true' : 'false'); b.dataset.show = k; b.textContent = label; b.onclick = () => { st.show = k; st.shown = 60; paintAllAct(); }; show.appendChild(b); }
+  const match = (x) => { if (!q) return true; const d = x.r.time ? new Date(x.r.time * 1000) : null;
+    if ((x.r.txid + ' ' + x.label + ' ' + x.name + ' ' + x.what + ' ' + (((store.vaults.find(v => v.name === x.name) || {}).notes || {})['tx:' + x.r.txid] || '')).toLowerCase().includes(q)) return true;
+    if (/^\d{3,}$/.test(digits) && String(Math.abs(x.r.net)).includes(digits)) return true;
+    return !!d && (d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) + ' ' + d.toLocaleDateString(undefined, { month: 'long' }) + ' ' + d.toISOString().slice(0, 10)).toLowerCase().includes(q); };
+  const hits = st.hits = st.rows.filter(x => (!st.vault || x.name === st.vault) && (!st.year || (x.r.time && String(new Date(x.r.time * 1000).getFullYear()) === st.year))
+    && (st.show === 'all' || (st.show === 'in' && x.r.net > 0 && !x.move) || (st.show === 'out' && x.r.net < 0 && !x.move) || (st.show === 'move' && x.move) || (st.show === 'bare' && !x.label) || (st.show === 'unsaid' && !x.said)) && match(x));
+  for (const id of [...st.sel]) if (!hits.some(x => x.id === id)) st.sel.delete(id);
+  const narrowed = q || st.vault || st.year || st.show !== 'all';
+  const tb = $('#aa-rows'); tb.innerHTML = '';
+  if (!hits.length) tb.innerHTML = `<tr><td colspan="6" class="muted">${st.rows.length ? 'Nothing matches. <button type="button" class="linkish" id="aa-clear2">Clear the search and filters</button>' : 'Nothing has been paid in or out yet.'}</td></tr>`;
+  for (const x of hits.slice(0, st.shown)) { const r = x.r, d = r.time ? new Date(r.time * 1000) : null, tr = document.createElement('tr'); tr.dataset.id = x.id; tr.className = 'rowpick';
+    const v = store.vaults.find(y => y.name === x.name), f = txFacts[x.name], q2 = r.quote, unit = v && !inSats(v) ? esc(unitAmount(v, Math.abs(r.net))) : sats(Math.abs(r.net)) + ' sats';
+    tr.innerHTML = `<td><input type="checkbox" data-tick style="width:auto;min-height:0" aria-label="Tick this row"${st.sel.has(x.id) ? ' checked' : ''}></td><td class="when">${d ? d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : 'pending'}</td><td>${x.label ? esc(x.label) : `<span class="muted">no label \u00b7 <span class="mono" style="font-size:12px">${esc(r.txid.slice(0, 10))}\u2026</span></span>`}</td><td>${esc(x.name)}</td><td class="r amt${r.net > 0 ? ' in' : ''}">${r.net > 0 ? '+' : '\u2212'}${unit}<small>${q2 && v && hasPrice(v) && f ? esc(worth(Math.abs(r.net), q2, f.ccy)) + ' then' : ''}</small></td><td>${x.what ? esc(x.what) : '<span class="warn" style="font-size:13px">not said</span>'}</td>`;
+    tb.appendChild(tr); }
+  $('#aa-count').innerHTML = narrowed ? `${sats(hits.length)} of ${sats(st.rows.length)} \u00b7 <button type="button" class="linkish" id="aa-clear">Clear</button>` : `${sats(st.rows.length)} payment${st.rows.length === 1 ? '' : 's'}`;
+  const clear = () => { $('#aa-find').value = ''; st.vault = ''; st.year = ''; st.show = 'all'; st.shown = 60; $('#aa-vault').value = ''; $('#aa-year').value = ''; paintAllAct(); };
+  for (const id of ['#aa-clear', '#aa-clear2']) { const b = $(id); if (b) b.onclick = clear; }
+  $('#aa-more').hidden = hits.length <= st.shown; $('#aa-more').textContent = `Show ${sats(Math.min(60, hits.length - st.shown))} more`;
+  $('#aa-csv').hidden = !hits.length; $('#aa-csv').textContent = narrowed ? `Save these ${sats(hits.length)} as CSV` : 'Save as CSV';
+  const failed = renderAllAct.failed || [];
+  $('#aa-foot').innerHTML = failed.length ? `<span class="warn">Not read, so not listed: ${failed.map(([n, why]) => `<b>${esc(n)}</b> (${esc(why)})`).join(', ')}.</span> <button type="button" class="linkish" id="aa-again">Try again</button>` : hits.length ? `Showing ${sats(Math.min(st.shown, hits.length))}. A move between your own vaults is one row.` : '';
+  if (failed.length) $('#aa-again').onclick = () => renderAllAct();
+  $('#aa-bulk').hidden = !st.sel.size; $('#aa-bulk-n').textContent = `${sats(st.sel.size)} ticked`;
+  $('#aa-all').checked = !!hits.length && hits.slice(0, st.shown).every(x => st.sel.has(x.id));
+}
+$('#aa-find').addEventListener('input', () => { aaState.shown = 60; paintAllAct(); });
+$('#aa-vault').onchange = () => { aaState.vault = $('#aa-vault').value; aaState.shown = 60; paintAllAct(); };
+$('#aa-year').onchange = () => { aaState.year = $('#aa-year').value; aaState.shown = 60; paintAllAct(); };
+$('#aa-more').onclick = () => { aaState.shown += 60; paintAllAct(); };
+$('#aa-all').onchange = () => { for (const x of aaState.hits.slice(0, aaState.shown)) { if ($('#aa-all').checked) aaState.sel.add(x.id); else aaState.sel.delete(x.id); } paintAllAct(); };
+$('#aa-bulk-clear').onclick = () => { aaState.sel.clear(); paintAllAct(); };
+$('#aa-rows').addEventListener('click', (e) => {
+  const tr = e.target.closest('tr[data-id]'); if (!tr) return;
+  if (e.target.matches('[data-tick]')) { if (e.target.checked) aaState.sel.add(tr.dataset.id); else aaState.sel.delete(tr.dataset.id); paintAllAct(); return; }
+  if (e.target.closest('button, a, input')) return;
+  const [name, txid] = tr.dataset.id.split('\u0000'); openVault(name, 'activity'); openTx(txid);
+});
+// one label for every ticked row, kept at once; Undo puts back what each row said before
+async function aaLabel(pairs) { for (const [name, txid, label] of pairs) store = await invoke('label_set', { name, key: 'tx:' + txid, label }); labelsSync(); if (vault) vault = store.vaults.find(x => x.name === vault.name) || vault; for (const x of aaState.rows) x.label = labelOfIn(x.name, x.r.txid); }
+$('#aa-bulk-go').onclick = async () => {
+  const label = $('#aa-bulk-label').value.trim(), said = $('#aa-said'); if (!label) { $('#aa-bulk-label').focus(); return; }
+  const rows = aaState.rows.filter(x => aaState.sel.has(x.id)), before = rows.map(x => [x.name, x.r.txid, x.label]);
+  try { await aaLabel(rows.map(x => [x.name, x.r.txid, label])); } catch (e) { return fail(e); }
+  aaState.sel.clear(); $('#aa-bulk-label').value = ''; paintAllAct();
+  said.hidden = false; said.innerHTML = `Labelled ${sats(rows.length)} row${rows.length === 1 ? '' : 's'} \u201c${esc(label)}\u201d. <button type="button" class="linkish" id="aa-undo">Undo</button>`;
+  $('#aa-undo').onclick = async () => { try { await aaLabel(before); paintAllAct(); said.textContent = 'Put back as they were.'; } catch (e) { fail(e); } };
+};
+$('#aa-csv').onclick = async () => {
+  const q = (t) => '"' + String(t == null ? '' : t).replace(/"/g, '""') + '"', out = ['date_utc,vault,id,label,sats,fee_sats,what_it_was,worth_then'];
+  for (const x of aaState.hits) { const r = x.r; out.push([r.time ? new Date(r.time * 1000).toISOString().slice(0, 19).replace('T', ' ') : '', q(x.name), q(r.txid), q(x.label), r.net, r.fee == null ? '' : r.fee, q(x.what), r.quote ? (Math.abs(r.net) / 1e8 * r.quote.price).toFixed(2) : ''].join(',')); }
+  try { const file = await invoke('activity_csv_save', { name: 'all-vaults', csv: out.join('\n') + '\n' }); const said = $('#aa-said'); said.hidden = false; said.textContent = `Saved ${sats(aaState.hits.length)} rows to ${file}, as filtered here. Times are in UTC.`; } catch (e) { if (String(e) !== 'cancelled') fail(e); }
+};
 // ---------- Accounting: one owner, one year, three figures, what is still missing, and the reports ----------
 // The figures are the ones the capital-gains report already works out (disposalsIn); this page shows them before a
 // report is saved, says what they leave out, and lists each payment that still lacks a figure. A figure with a part
