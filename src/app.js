@@ -1027,6 +1027,15 @@ async function renderPlaces() {
   $('#loc-state').classList.toggle('warn', on && st === 'denied');
   if (on && st !== 'allowed' && st !== 'denied' && $('#s-settings').classList.contains('on')) { clearTimeout(renderPlaces.t); renderPlaces.t = setTimeout(renderPlaces, 3000); }
 }
+// A new holding's name: what was typed, or the usual one for its kind; and never a name another holding already has,
+// since a holding is known by its name everywhere. A taken name gets the next free number, and the person is told.
+function freeName(input, usual) {
+  const typed = (input && input.value || '').trim(), base = typed || usual;
+  const taken = new Set(((store && store.vaults) || []).map(v => v.name.toLowerCase()));
+  let name = base, i = 2; while (taken.has(name.toLowerCase())) name = `${base} ${i++}`;
+  if (name !== base) toast(`There is already a holding called “${base}”, so this one is “${name}”. Rename it in its Vault settings.`, 8000);
+  return name;
+}
 const placeSet = async (args) => { try { store = await invoke('settings_set', { network: netName(), custom: store.settings.custom, electrum: store.settings.electrum, explorer: store.settings.explorer, ...args }); } catch (e) { fail(e); } renderPlaces(); };
 for (const [id, key] of [['#loc-on', 'location'], ['#loc-exact', 'locationExact']]) { const flip = () => placeSet({ [key]: !$(id).classList.contains('on') }); $(id).onclick = flip; $(id).onkeydown = (e) => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); flip(); } }; }
 
@@ -1851,7 +1860,7 @@ async function renderOwn() {
     <details class="adv" open id="own-dest-box"><summary>Destination addresses</summary><div class="dest" id="own-dest" style="margin-top:10px"></div><div class="muted" style="font-size:12.5px;margin-top:8px">${vault._rotating ? 'Each is a fresh receive address of this vault, the next ones Receive would hand out.' : 'This vault has one fixed address, so every coin goes back to it.'}</div></details>
     <div style="font-size:15px;max-width:720px" id="own-say"></div><div id="own-prov" style="max-width:720px"></div>
     <div class="muted" style="font-size:13px;max-width:720px">The amount returned to this vault keeps its cost basis${split ? ', shared across the coins by their amounts' : ''}. The network fee is recorded separately. ${vault.ext ? 'A signer with a screen will show every output as this vault\u2019s own.' : 'A security key has no screen of its own, so this card and the review that follows are where you check the destinations and amounts.'}</div>
-    <div style="display:flex;flex-direction:column;gap:6px;align-items:flex-start;margin-top:4px"><div class="row" style="gap:10px"><button class="btn primary" type="button" id="own-build">Build transaction</button><button class="btn" type="button" data-go="coins">Back to Coins</button></div><span class="muted" style="font-size:13px">Next: review, sign with ${vault.keys.length === 1 ? 'the key' : `${vault.threshold} of ${vault.keys.length} keys`}, then broadcast.</span></div>`;
+    <div style="display:flex;flex-direction:column;gap:6px;align-items:flex-start;margin-top:4px"><div class="row" style="gap:10px"><button class="btn primary" type="button" id="own-build">Review this transaction</button><button class="btn" type="button" data-go="coins">Back to Coins</button></div><span class="muted" style="font-size:13px">Next: review, sign with ${vault.keys.length === 1 ? 'the key' : `${vault.threshold} of ${vault.keys.length} keys`}, then broadcast.</span></div>`;
   $$('#own-fee [data-fee-own]').forEach(b => b.onclick = () => { feeLevel = b.dataset.feeOwn; $$('#fee-pick .opt').forEach(x => x.classList.toggle('on', x.dataset.fee === feeLevel)); $$('#own-fee [data-fee-own]').forEach(x => x.setAttribute('aria-checked', x === b ? 'true' : 'false')); $('#own-rate').hidden = feeLevel !== 'custom'; if (feeLevel === 'custom') $('#own-rate').focus(); ownPreview(); });
   $('#own-rate').addEventListener('input', () => { $('#fee-custom').value = $('#own-rate').value; paintCustomFee(); ownPreviewSoon(); });
   if (split) {
@@ -2684,7 +2693,7 @@ const methodFor = (v) => (v && v.cost_method) || (store && store.settings && sto
 // A vault's ledger is built from EVERY vault whose figures are loaded, not this one alone: moving coins to another
 // of your own wallets is not a disposal, and its cost goes with them — which the ledger can only see if it is
 // shown both ends. (Loaded elsewhere: fillActivity fetches a transfer's other vault when it sees one.)
-function vaultLedger(name) {
+function vaultLedger(name, as) {   // `as`: the same history under another cost method, for comparing; never what the app reports from
   const f = txFacts[name], v = store && store.vaults.find(x => x.name === name);
   if (!f || !v) return null;
   // only the vaults this one has actually moved coins with (its transfers), not every vault that happens to be
@@ -2699,9 +2708,9 @@ function vaultLedger(name) {
     if (k.startsWith('tx:') && rec.disposal && rec.disposal.kind) kinds[k.slice(3)] = rec.disposal.kind;
   // the key carries how many rows have their past price: a price that arrives in the background changes every cost
   // downstream of it, and a ledger built before it would otherwise be served until the row count changed
-  const m = methodFor(v), key = m + ':' + inputs.map(i => i.name + ':' + i.rows.length + ':' + i.rows.filter(r => r.quote).length).join(',') + ':' + (f.now ? f.now.price : 0) + ':' + JSON.stringify(kinds);
-  if (!vaultLedger.memo[name] || vaultLedger.memo[name].key !== key) vaultLedger.memo[name] = { key, L: buildLedger(inputs, m, kinds, [name]) };
-  return vaultLedger.memo[name].L;
+  const m = as || methodFor(v), slot = as ? name + '|' + as : name, key = m + ':' + inputs.map(i => i.name + ':' + i.rows.length + ':' + i.rows.filter(r => r.quote).length).join(',') + ':' + (f.now ? f.now.price : 0) + ':' + JSON.stringify(kinds);
+  if (!vaultLedger.memo[slot] || vaultLedger.memo[slot].key !== key) vaultLedger.memo[slot] = { key, L: buildLedger(inputs, m, kinds, [name]) };
+  return vaultLedger.memo[slot].L;
 }
 vaultLedger.memo = {};
 const ledgerAt = (L, t) => { let s = { sats: 0, units: {}, basis: 0 }; for (const e of L.timeline) { if (e.t > t) break; s = e; } return s; };
@@ -3162,7 +3171,7 @@ $('#node-check').onclick = async () => {
 };
 $('#node-add').onclick = async () => {
   if (!nodeChecked) return toast('Check the node first');
-  const name = $('#node-name').value.trim() || 'My node';
+  const name = freeName($('#node-name'), 'My node');
   $('#node-add').disabled = true;
   try {
     const v = await invoke('node_add', { name, kind: nodeChecked.kind, url: nodeChecked.url, cred: nodeChecked.cred, pin: nodeChecked.pin });
@@ -3322,7 +3331,7 @@ $('#stmt-pick').onclick = async () => {
 };
 $('#stmt-import').onclick = async () => {
   if (!stmtText) return toast('Choose the statement first');
-  const name = $('#stmt-name').value.trim() || 'Wallet of Satoshi · custodial, closed';
+  const name = $('#stmt-name').value.trim() || 'Wallet of Satoshi · custodial, closed'   /* a statement added under an existing statement's name joins it, on purpose */;
   $('#stmt-import').disabled = true;
   try {
     const [v, n] = await invoke('statement_import', { name, text: stmtText });
@@ -4808,8 +4817,10 @@ $('#ver-btn').onclick = async () => {
 
 $('#gap-save').onclick = async () => {
   const gap = +($('#gap-in').value.replace(/[^0-9]/g, '') || 0);
-  try { store = await invoke('settings_set', { network: netName(), custom: store.settings.custom, electrum: store.settings.electrum, explorer: store.settings.explorer, gap }); renderSettings(); toast(`Gap limit ${gap}`); if (vault) vault._coins = undefined; } catch (e) { fail(e); }
+  try { store = await invoke('settings_set', { network: netName(), custom: store.settings.custom, electrum: store.settings.electrum, explorer: store.settings.explorer, gap }); renderSettings(); $('#gap-said').textContent = `Saved: ${store.settings.gap} addresses past the last used one. The next refresh of each vault uses it.`; if (vault) vault._coins = undefined; } catch (e) { $('#gap-said').textContent = `Not saved: ${e}`; }
 };
+const paintGap = () => { const b = $('#gap-save'); if (!b) return; const same = +($('#gap-in').value.replace(/[^0-9]/g, '') || 0) === (store.settings.gap || 20); b.disabled = same; b.textContent = same ? 'Saved' : 'Save'; if (!same) $('#gap-said').textContent = ''; };
+$('#gap-in').addEventListener('input', paintGap);
 $('#notify-test').onclick = async () => { notice({ vault: vault ? vault.name : '', kind: 'in', title: (vault ? vault.name : 'vault') + ': 9,171 sats arrived', body: 'a sample · this is how the window itself tells you' }); try { $('#notify-out').textContent = await invoke('notify_test'); } catch (e) { $('#notify-out').textContent = String(e); } };
 // Labels backup: the status line under Activity says whether this vault's labels are on the label host (encrypted,
 // recoverable with any k keys) and why not otherwise. Cheap: one signed GET when nothing changed.
@@ -6160,7 +6171,7 @@ $('#n-less').onclick = () => { if (setup.n > Math.max(2, setup.keys.length)) { s
 $('#n-more').onclick = () => { if (setup.n < 15) { setup.n++; renderSetup(); } };
 $('#setup-net-pick').addEventListener('click', (e) => { const o = e.target.closest('.opt'); if (o) { setup.network = o.dataset.net; renderSetup(); } });
 $('#setup-finish').onclick = async () => {
-  const name = $('#setup-name').value.trim() || 'vault';
+  const name = freeName($('#setup-name'), 'vault');
   try { vault = setup.keys.some(k => k.expression)
       ? await invoke('vault_create_signers', { name, threshold: setup.k, network: setup.network, keys: setup.keys.map(k => k.expression ? { name: k.name, device: k.device, expression: k.expression, serial: 0 } : { name: k.name, device: k.device || 'yubikey', card: k.pubkey, serial: k.serial }) })
       : await invoke('vault_create', { name, threshold: setup.k, keys: setup.keys.map(k => ({ name: k.name, serial: k.serial, pubkey: k.pubkey })), rotating: true, network: setup.network });
@@ -6346,7 +6357,7 @@ function renderAdd() {
 // transfer questions without authentication unless that wallet turned privacy on. Nothing here can spend it, and
 // nothing here can check it either — the figures are Spark's word, which the screens say plainly.
 $('#spark-read') && ($('#spark-read').onclick = async () => {
-  const address = $('#spark-addr').value.trim(), name = $('#spark-name').value.trim() || 'Spark wallet';
+  const address = $('#spark-addr').value.trim(), name = freeName($('#spark-name'), 'Spark wallet');
   const note = $('#spark-note');
   if (!address) return toast('Paste the wallet\u2019s Spark address');
   note.textContent = 'Asking Spark\u2026';
@@ -6419,7 +6430,7 @@ $('#spark-words-adv') && $('#spark-words-adv').addEventListener('toggle', () => 
 // AND on failure — a failure is not a reason to leave them sitting on a screen.
 $('#spark-words-go') && ($('#spark-words-go').onclick = async () => {
   const words = seedPhrase(), note = $('#spark-words-note');
-  const name = $('#spark-name').value.trim() || 'Wallet of Satoshi';
+  const name = freeName($('#spark-name'), 'Wallet of Satoshi');
   const n = words.split(/\s+/).filter(Boolean).length;
   if (![12, 15, 18, 21, 24].includes(n)) return toast(`Seed words come in 12, 15, 18, 21 or 24 (this has ${n})`);
   note.textContent = 'Working out the identity and asking Spark\u2026';
@@ -6440,7 +6451,7 @@ $('#spark-words-go') && ($('#spark-words-go').onclick = async () => {
 $('#liquid-read') && ($('#liquid-read').onclick = async () => {
   seedRoot = $('#tab-liquid');
   const words = seedPhrase(), note = $('#liquid-note');
-  const name = $('#liquid-name').value.trim() || 'Aqua \u00b7 Liquid';
+  const name = freeName($('#liquid-name'), 'Aqua \u00b7 Liquid');
   const n = words.split(/\s+/).filter(Boolean).length;
   if (![12, 15, 18, 21, 24].includes(n)) return toast(`Seed words come in 12, 15, 18, 21 or 24 (this has ${n})`);
   note.textContent = 'Deriving the two read keys and asking our Liquid node which transactions are the wallet\u2019s\u2026';
@@ -6507,7 +6518,7 @@ function liquidAmount(l, asset, units, exact = false) {
 // the only way to read which addresses are yours. What is kept afterwards cannot spend: two account xpubs.
 $('#muun-read') && ($('#muun-read').onclick = async () => {
   const key1 = $('#muun-k1').value.trim(), key2 = $('#muun-k2').value.trim(), code = $('#muun-code').value.trim();
-  const name = $('#muun-name').value.trim() || 'Muun';
+  const name = freeName($('#muun-name'), 'Muun');
   const note = $('#muun-note');
   if (!key1 || !key2) return toast('Paste both of the kit\u2019s encrypted keys');
   if (!code) return toast('Type the recovery code from the kit');
@@ -6584,7 +6595,7 @@ function readBareKey(key) {
     <button class="btn primary" id="watch-go">Watch this wallet</button>`;
   $('#watch-go').onclick = async () => {
     try {
-      const v = await invoke('xpub_restore', { name: $('#watch-name').value.trim() || 'watched wallet', text: key, names: [] });
+      const v = await invoke('xpub_restore', { name: freeName($('#watch-name'), 'watched wallet'), text: key, names: [] });
       store = await invoke('store_get'); vault = store.vaults.find(x => x.name === v.name) || v;
       renderTabs(); show('home');
     } catch (e) { fail(e); }
@@ -6607,7 +6618,7 @@ async function readDescriptor(text) {
       <div class="field"><div class="label">Vault name</div><input id="restore-name" value="vault"></div>
       <button class="btn primary" id="restore-go">Restore this vault</button>`;
     $('#restore-go').onclick = async () => {
-      try { vault = await invoke('vault_restore', { name: $('#restore-name').value.trim() || 'vault', text: parsed.descriptor, names: $$('[data-kname]').map(i => i.value.trim()) }); store = await invoke('store_get'); rememberVault(vault); stopCam(); toast('Vault restored'); paintNet(); show('home'); }
+      try { vault = await invoke('vault_restore', { name: freeName($('#restore-name'), 'vault'), text: parsed.descriptor, names: $$('[data-kname]').map(i => i.value.trim()) }); store = await invoke('store_get'); rememberVault(vault); stopCam(); toast('Vault restored'); paintNet(); show('home'); }
       catch (e) { fail(e); }
     };
   } catch (e) { $('#restore-card').innerHTML = `<div class="warn">${esc(String(e))}</div>`; }
@@ -6624,7 +6635,7 @@ function readExtended(p) {
     <div class="field"><div class="label">Vault name</div><input id="restore-name" value="${esc(p.name || 'multisig')}"></div>
     <button class="btn primary" id="restore-go">Watch this vault</button>`;
   $('#restore-go').onclick = async () => {
-    try { vault = await invoke('vault_restore', { name: $('#restore-name').value.trim() || 'multisig', text: p.descriptor, names: $$('[data-kname]').map(i => i.value.trim()) }); store = await invoke('store_get'); rememberVault(vault); stopCam(); toast('Watching this vault'); paintNet(); show('home'); }
+    try { vault = await invoke('vault_restore', { name: freeName($('#restore-name'), 'multisig'), text: p.descriptor, names: $$('[data-kname]').map(i => i.value.trim()) }); store = await invoke('store_get'); rememberVault(vault); stopCam(); toast('Watching this vault'); paintNet(); show('home'); }
     catch (e) { fail(e); }
   };
 }
@@ -6735,6 +6746,7 @@ function renderVaultSettings() {
     ? `This vault follows ${COST_METHODS[own].short}, not the app\u2019s ${COST_METHODS[app].short}. That is right only if it belongs to a different taxpayer \u2014 a company\u2019s, a client\u2019s \u2014 whose rules differ. One person cannot use different methods for different wallets to choose the result.`
     : `Follows the app\u2019s method: ${COST_METHODS[app].short}. Change it here only for a vault that belongs to a different taxpayer.`;
   $('#vs-method-note').classList.toggle('warn', !!own);
+  paintMethodPreview();
   const n = vault.keys.length, single = n === 1;
   const drill = (vault.notes || {})['vault:drill'] || '';
   { const box = $('#vs-owner'); box.innerHTML = ''; box.appendChild(entityChips(vault.entity && entityOf(vault.entity) ? vault.entity : null, box, (id) => vaultEntitySet(vault.name, id, renderVaultSettings))); }
@@ -7063,6 +7075,22 @@ $('#cost-method').onchange = async () => { try { store = await invoke('cost_meth
 $('#vs-method').onchange = async () => { const m = $('#vs-method').value || null, name = vault.name;
   try { store = await invoke('vault_cost_method', { name, method: m }); vault = store.vaults.find(v => v.name === name) || vault; methodChanged(); renderVaultSettings(); } catch (e) { fail(e); } };
 $('#drill-every').onchange = async () => { try { store = await invoke('drill_every', { days: +$('#drill-every').value }); paintDrillNudge(); } catch (e) { fail(e); } };
+// What each method would have realised for this vault, from the same history: the choice is a taxpayer's rule, and
+// this shows what it changes rather than leaving it to be found at year end. It is a comparison, not advice.
+function paintMethodPreview() {
+  const box = $('#vs-method-preview'); if (!box || !vault) return;
+  const using = methodFor(vault), ccy = fiatCcy();
+  const rows = Object.keys(COST_METHODS).map(m => { const L = vaultLedger(vault.name, m); if (!L) return null;
+    let gain = 0, n = 0, unknown = 0; const seen = new Set();
+    for (const r of Object.values(L.realised)) { if (!r.t || r.moved || seen.has(r)) continue; seen.add(r); n++; if (r.gain === null) unknown++; else gain += r.gain; }
+    return { m, gain, n, unknown }; }).filter(Boolean);
+  if (!ccy || !rows.length || !rows[0].n) { box.hidden = false; box.innerHTML = `<div class="muted" style="font-size:13px">${!ccy ? 'Choose a currency in App settings to see what each method would have realised.' : 'Nothing has left this vault yet, so every method gives the same answer so far.'}</div>`; return; }
+  const same = rows.every(r => Math.abs(r.gain - rows[0].gain) < 0.005);
+  box.hidden = false;
+  box.innerHTML = `<div class="cap" style="margin-top:6px">What each method makes of this vault\u2019s ${rows[0].n} disposal${rows[0].n === 1 ? '' : 's'} so far</div>
+    <table class="mini" id="vs-method-table" style="width:100%;font-size:13.5px;border-collapse:collapse"><tbody>${rows.map(r => `<tr${r.m === using ? ' style="font-weight:600"' : ''}><td style="padding:4px 0">${esc(COST_METHODS[r.m].name)}${r.m === using ? ' <span class="muted" style="font-weight:400">\u00b7 in use</span>' : ''}</td><td class="num" style="text-align:right;padding:4px 0">${r.gain < 0 ? 'loss ' : 'gain '}${money(Math.abs(r.gain), ccy)}${r.unknown ? ` <span class="muted" style="font-weight:400">+ ${r.unknown} unpriced</span>` : ''}</td></tr>`).join('')}</tbody></table>
+    <div class="muted" style="font-size:12.5px">${same ? 'The methods agree for this vault so far.' : 'Total gain realised over all years. The method moves gain between years; it does not change what the coins cost in all.'} A comparison of the same history, not advice on which to use.</div>`;
+}
 // ---------- Settings in sections: the cards are the ones that were always here, shown a section at a time ----------
 // Each card is filed by its heading. "Find a setting" looks through every card's words, whatever section it is in.
 const SET_SECS = [['conn', 'Connections', ['What this app talks to', 'Working offline', 'Network', 'Servers', 'Your own servers', 'Public records', 'Addresses']],
@@ -7173,6 +7201,7 @@ function renderSettings() {
   $('#c-prices').value = store.settings.prices || '';
   $('#c-vss').value = store.settings.vss ?? '';
   $('#c-sp').value = store.settings.sp_oracle ?? '';
+  paintSrvState(); paintGap();
   const dev = deviceCurrency(), cur = store.settings.fiat ?? 'auto';
   $('#fiat-pick').innerHTML = `<option value="auto">Automatic: ${dev.ccy} · ${CCYS[dev.ccy] || ''}</option><option value="">None: show sats only</option>` + Object.entries(CCYS).map(([c, n]) => `<option value="${c}">${c} · ${n}</option>`).join('');
   $('#fiat-pick').value = cur;
@@ -7227,9 +7256,39 @@ askTyped($('#pc-delete'), 'Delete this profile and everything in it? Its key lea
   try { const id = profile.id; await invoke('profile_close'); await invoke('profile_delete', { id }); location.reload(); } catch (e) { console.error(e); profileOpenFailed('The profile was not deleted: ' + String(e && e.message || e)); } });
 $('#net-pick').addEventListener('click', async (e) => { const o = e.target.closest('.opt'); if (!o) return; store = await invoke('settings_set', { network: o.dataset.net, custom: store.settings.custom, electrum: store.settings.electrum, explorer: store.settings.explorer }); toast('New vaults will use ' + o.dataset.net); renderSettings(); $('#welcome-net').textContent = store.settings.network; });
 $('#own-servers').onclick = async () => { store = await invoke('settings_set', { network: netName(), custom: !store.settings.custom, electrum: $('#c-electrum').value, explorer: $('#c-explorer').value }); renderSettings(); };
-$('#save-settings').onclick = async () => { try { store = await invoke('settings_set', { network: netName(), custom: true, electrum: $('#c-electrum').value, explorer: $('#c-explorer').value, prices: $('#c-prices').value, vss: $('#c-vss').value, spOracle: $('#c-sp').value }); renderSettings(); toast('Using your servers'); } catch (e) { fail(e); } };
+// Your own servers: nothing is put to use that has not answered. The fields are compared with what is saved, so the
+// button says when there is nothing to save; a server that fails its test can still be saved, but only by saying so.
+const srvFields = () => ({ electrum: $('#c-electrum').value.trim(), explorer: $('#c-explorer').value.trim(), prices: $('#c-prices').value.trim(), vss: $('#c-vss').value.trim(), sp: $('#c-sp').value.trim() });
+const srvSaved = () => ({ electrum: store.settings.electrum || '', explorer: store.settings.explorer || '', prices: store.settings.prices || '', vss: store.settings.vss ?? '', sp: store.settings.sp_oracle ?? '' });
+function srvDirty() { const a = srvFields(), b = srvSaved(); return Object.keys(a).some(k => a[k] !== String(b[k]).trim()); }
+function paintSrvState(said) {
+  const dirty = srvDirty(), b = $('#save-settings'); if (!b) return;
+  b.disabled = !dirty && !!store.settings.custom; b.textContent = dirty || !store.settings.custom ? 'Test, then save' : 'Saved';
+  if (said !== undefined) $('#test-out').innerHTML = said; else if (dirty && !paintSrvState.busy) { $('#test-out').innerHTML = '<span class="muted">Changed, not saved yet. The saved servers stay in use until these pass a test.</span>'; $('#save-anyway').hidden = true; }
+}
+for (const id of ['c-electrum', 'c-explorer', 'c-prices', 'c-vss', 'c-sp']) $('#' + id).addEventListener('input', () => paintSrvState());
+async function srvSave() {
+  const f = srvFields();
+  store = await invoke('settings_set', { network: netName(), custom: true, electrum: f.electrum, explorer: f.explorer, prices: f.prices, vss: f.vss, spOracle: f.sp });
+  renderSettings(); $('#save-anyway').hidden = true;
+}
+$('#save-settings').onclick = async () => {
+  const f = srvFields(); paintSrvState.busy = true; $('#save-anyway').hidden = true; $('#save-settings').disabled = true;
+  $('#test-out').innerHTML = '<span class="muted">Testing these servers before they are used\u2026</span>';
+  let ok = '';
+  try { ok = await invoke('servers_test', { electrum: f.electrum, explorer: f.explorer }); }
+  catch (e) { paintSrvState.busy = false; $('#save-settings').disabled = false; $('#save-anyway').hidden = false;
+    $('#test-out').innerHTML = `<span class="warn"><b>Not saved: the test did not pass.</b></span> The servers saved before are still in use. Check the address and port, then test again.<details class="why" style="margin-top:4px"><summary>What was reported</summary><span style="font-size:12.5px;word-break:break-word">${esc(String(e))}</span></details>`; return; }
+  try { await srvSave(); paintSrvState(`<span class="ok"><b>Saved and in use.</b></span> <span class="muted">The test passed: ${esc(ok)}.</span>`); }
+  catch (e) { $('#test-out').innerHTML = `<span class="warn"><b>Not saved.</b></span> ${esc(String(e))}`; $('#save-settings').disabled = false; }
+  paintSrvState.busy = false;
+};
+$('#save-anyway').onclick = async () => { try { await srvSave(); paintSrvState('<span class="warn"><b>Saved without a working test.</b></span> Vaults will not refresh until these servers answer.'); } catch (e) { $('#test-out').innerHTML = `<span class="warn"><b>Not saved.</b></span> ${esc(String(e))}`; } };
 $('#fiat-pick').onchange = async () => { try { store = await invoke('settings_set', { network: netName(), custom: store.settings.custom, electrum: store.settings.electrum, explorer: store.settings.explorer, fiat: $('#fiat-pick').value }); renderSettings(); toast($('#fiat-pick').value ? 'Values shown in ' + fiatCcy() : 'Values hidden'); } catch (e) { fail(e); } };
-$('#test-servers').onclick = async () => { $('#test-out').textContent = 'testing…'; try { $('#test-out').textContent = await invoke('servers_test', { electrum: $('#c-electrum').value, explorer: $('#c-explorer').value }); } catch (e) { $('#test-out').textContent = String(e); } };
+$('#test-servers').onclick = async () => { paintSrvState.busy = true; $('#test-out').innerHTML = '<span class="muted">Testing…</span>';
+  try { const r = await invoke('servers_test', { electrum: $('#c-electrum').value.trim(), explorer: $('#c-explorer').value.trim() }); $('#test-out').innerHTML = `<span class="ok"><b>These servers answer.</b></span> <span class="muted">${esc(r)}.${srvDirty() ? ' Not saved yet.' : ''}</span>`; }
+  catch (e) { $('#test-out').innerHTML = `<span class="warn"><b>The test did not pass.</b></span> Nothing was changed.<details class="why" style="margin-top:4px"><summary>What was reported</summary><span style="font-size:12.5px;word-break:break-word">${esc(String(e))}</span></details>`; }
+  paintSrvState.busy = false; };
 
 // ---------- is the node there? a light at the foot of the sidebar ----------
 // Green only on a fresh answer from the Electrum server of the network on screen; asked every 30 s, on a vault switch, and on a click.
@@ -7451,7 +7510,7 @@ $('#spark-enroll').onclick = async () => {
   sparkSetBusy(true); $('#spark-cancel').disabled = true; $('#spark-discovery-stop').disabled = true;
   $('#spark-enroll-note').textContent = (isCard(c.form) ? 'The card signs on its own.' : isToken2(c.form) || isNitro(c.form) ? 'Press the key when it flashes.' : 'Touch the key when it flashes.') + ' Then Spark will register the reader and verify its access.';
   try {
-    const request = invoke('spark_enroll', { candidateId: sparkSelected.id, name: $('#spark-enroll-name').value.trim() || $('#spark-name').value.trim() || 'Wallet of Satoshi', reader: c.reader, pubkey: c.pubkey, pin, makePrivate: $('#spark-make-private').checked, replaceReader: $('#spark-replace-reader').checked });
+    const request = invoke('spark_enroll', { candidateId: sparkSelected.id, name: $('#spark-enroll-name').value.trim() || freeName($('#spark-name'), 'Wallet of Satoshi'), reader: c.reader, pubkey: c.pubkey, pin, makePrivate: $('#spark-make-private').checked, replaceReader: $('#spark-replace-reader').checked });
     pin = ''; const v = await request;
     sparkResetEnrollment(); store = await invoke('store_get'); vault = store.vaults.find(x => x.name === v.name) || v;
     toast('Reader enrolled and verified. Only public references were saved; the seed was not kept.', 8000);
