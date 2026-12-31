@@ -285,9 +285,76 @@ static STORE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 pub fn update<F: FnOnce(&mut Store)>(f: F) -> Result<Store, String> {
     let _g = STORE_LOCK.lock().map_err(|_| "store lock poisoned".to_string())?;
     let mut s = load()?;
+    let before = s.vaults.len();
     f(&mut s);
+    if s.vaults.len() < before { keep_copy(Some("before-removal")); }   // whatever takes a vault away, the file as it was is kept
     save(&s)?;
     Ok(s)
+}
+
+// ---------------------------------------------------- earlier copies, kept here --
+// The store is one file, and a wrong write to it loses everything in it. So before it is written, the file as it
+// stands is copied into `backups/` beside it: once a day (the first write of the day keeps yesterday's last state),
+// and again whenever a write is about to leave fewer vaults than before. The copies are the file itself, sealed
+// under the same key, so they are no easier to read than the store. Old ones are thinned, never the newest.
+fn store_file() -> std::path::PathBuf { let p = store_path(); if crate::lockbox::sealed_mode() { p.with_extension("enc") } else { p } }
+fn backups_dir() -> std::path::PathBuf { store_path().parent().map(|d| d.join("backups")).unwrap_or_else(|| std::path::PathBuf::from("backups")) }
+fn keep_copy(tag: Option<&str>) {
+    let f = store_file(); if !f.exists() { return; }
+    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let (y, m, d, ..) = crate::persona::ymd(t as u32);
+    let ext = f.extension().and_then(|e| e.to_str()).unwrap_or("json").to_string();
+    let name = match tag { Some(tag) => format!("store-{y:04}-{m:02}-{d:02}-{tag}-{t}.{ext}"), None => format!("store-{y:04}-{m:02}-{d:02}.{ext}") };
+    let dir = backups_dir(); let to = dir.join(name);
+    if to.exists() || std::fs::create_dir_all(&dir).is_err() { return; }
+    let _ = std::fs::copy(&f, &to);
+    // thin: the newest 14 daily copies and the newest 10 taken before a removal
+    let mut names: Vec<String> = std::fs::read_dir(&dir).map(|rd| rd.filter_map(|e| e.ok()).filter_map(|e| e.file_name().into_string().ok()).filter(|n| n.starts_with("store-")).collect()).unwrap_or_default();
+    names.sort();
+    let (tagged, daily): (Vec<String>, Vec<String>) = names.into_iter().partition(|n| n.contains("-before-"));
+    for (list, keep) in [(daily, 14usize), (tagged, 10usize)] { if list.len() > keep { for n in &list[..list.len() - keep] { let _ = std::fs::remove_file(dir.join(n)); } } }
+}
+fn vault_identity(v: &Vault) -> (String, String, u64) { (v.descriptor.clone(), v.ext.clone().unwrap_or_default(), v.created) }
+fn read_copy(path: &std::path::Path) -> Result<Store, String> {
+    let blob = std::fs::read(path).map_err(|e| format!("the copy could not be read: {e}"))?;
+    if path.extension().and_then(|e| e.to_str()) == Some("enc") {
+        let key = crate::lockbox::key()?;
+        let plain = crate::lockbox::open_with(&key, "store", &blob).map_err(|e| format!("the copy could not be opened with this profile's key: {e}"))?;
+        parse_store(&plain)
+    } else { parse_store(&blob) }
+}
+#[derive(serde::Serialize, Clone, Debug, Default)]
+pub struct BackupInfo { pub file: String, pub day: String, pub before_removal: bool, pub bytes: u64, pub vaults: Vec<String>, pub missing: Vec<String>, pub unreadable: Option<String> }
+/// The copies kept here, newest first, each with the vaults it holds and which of them are not in the store now.
+pub fn backups() -> Result<Vec<BackupInfo>, String> {
+    let now: std::collections::BTreeSet<(String, String, u64)> = load()?.vaults.iter().map(vault_identity).collect();
+    let dir = backups_dir();
+    let mut names: Vec<String> = std::fs::read_dir(&dir).map(|rd| rd.filter_map(|e| e.ok()).filter_map(|e| e.file_name().into_string().ok()).filter(|n| n.starts_with("store-")).collect()).unwrap_or_default();
+    names.sort(); names.reverse();
+    Ok(names.into_iter().map(|file| {
+        let path = dir.join(&file);
+        let mut info = BackupInfo { day: file.get(6..16).unwrap_or("").to_string(), before_removal: file.contains("-before-"), bytes: std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0), file, ..Default::default() };
+        match read_copy(&path) {
+            Ok(s) => { info.vaults = s.vaults.iter().map(|v| v.name.clone()).collect(); info.missing = s.vaults.iter().filter(|v| !now.contains(&vault_identity(v))).map(|v| v.name.clone()).collect(); }
+            Err(e) => info.unreadable = Some(e),
+        }
+        info
+    }).collect())
+}
+/// Bring vaults back from a copy WITHOUT putting the copy over the store: the named vaults that are not here now are
+/// added to what is here, and everything else stays exactly as it is. A name already used by a different vault gets
+/// "(from backup)" after it.
+pub fn bring_back(file: &str, names: &[String]) -> Result<Store, String> {
+    if file.contains('/') || file.contains('\\') || !file.starts_with("store-") { return Err("that is not one of this profile's copies".into()); }
+    let copy = read_copy(&backups_dir().join(file))?;
+    update(|s| {
+        let here: std::collections::BTreeSet<(String, String, u64)> = s.vaults.iter().map(vault_identity).collect();
+        for v in copy.vaults.iter().filter(|v| names.contains(&v.name) && !here.contains(&vault_identity(v))) {
+            let mut v = v.clone();
+            if s.vaults.iter().any(|x| x.name == v.name) { v.name = format!("{} (from backup)", v.name); }
+            s.vaults.push(v);
+        }
+    })
 }
 
 pub fn save(s: &Store) -> Result<(), String> {
@@ -295,6 +362,7 @@ pub fn save(s: &Store) -> Result<(), String> {
     let p = store_path();
     if let Some(from) = &s.from { if *from != p { return Err("another profile was opened while this was being worked on; nothing was written, so that neither profile's vaults are put over the other's".into()); } }
     let text = serde_json::to_string_pretty(s).map_err(|e| e.to_string())?;
+    keep_copy(None);
     if crate::lockbox::sealed_mode() {
         let finished = crate::lockbox::slots()?.map(|s| s.migrated).unwrap_or(false);
         if !finished && p.exists() { return Err("this computer is part-way through sealing its files; open the app again to finish before anything is saved".into()); }

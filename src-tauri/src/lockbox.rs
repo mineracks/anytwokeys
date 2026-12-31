@@ -449,6 +449,22 @@ mod tests {
         write_sealed(&d2.join("store.enc"), "store", store.as_bytes()).unwrap();
         assert!(crate::wallet::save(&crate::wallet::load().unwrap()).is_err(), "nothing is saved while the move is half done");
         assert!(migrate().unwrap().store && !d2.join("store.json").exists());
+        // copies kept here: a vault that is removed can be brought back, and bringing back replaces nothing
+        {
+            let v = |n: &str, d: &str| serde_json::from_value::<crate::wallet::Vault>(serde_json::json!({ "name": n, "network": "mainnet", "threshold": 1, "keys": [], "descriptor": d, "address": "bc1q", "created": 7 })).unwrap();
+            crate::wallet::update(|s| { s.vaults.push(v("Savings", "desc-a")); s.vaults.push(v("Spending", "desc-b")); }).unwrap();
+            crate::wallet::update(|s| s.vaults.retain(|x| x.name != "Spending")).unwrap();
+            let copies = crate::wallet::backups().unwrap();
+            let c = copies.iter().find(|c| c.before_removal).expect("a copy is kept before a vault is removed");
+            assert_eq!(c.missing, vec!["Spending".to_string()]);
+            assert!(std::fs::read(d2.join("backups").join(&c.file)).unwrap().windows(8).all(|w| w != b"Spending"), "the copy is sealed like the store");
+            assert!(crate::wallet::bring_back("../store.enc", &["Spending".into()]).is_err(), "only this profile's copies");
+            crate::wallet::update(|s| s.contacts.push(crate::wallet::Contact { name: "LATER".into(), address: "bc1qlater".into(), network: "mainnet".into(), added: 2, used: 0, last_used: 0 })).unwrap();
+            let after = crate::wallet::bring_back(&c.file, &["Spending".into()]).unwrap();
+            assert_eq!(after.vaults.iter().map(|x| x.name.as_str()).collect::<Vec<_>>(), vec!["Savings", "Spending"]);
+            assert!(after.contacts.iter().any(|c| c.name == "LATER"), "what was added since the copy is still here");
+            assert_eq!(crate::wallet::bring_back(&c.file, &["Spending".into()]).unwrap().vaults.len(), 2, "bringing back twice adds nothing");
+        }
         // …and if the two DIFFER, neither is touched
         let d3 = d.join("differ"); std::fs::create_dir_all(&d3).unwrap(); std::env::set_var("A2K_DATA_DIR", &d3);
         std::fs::write(d3.join("store.json"), store).unwrap();

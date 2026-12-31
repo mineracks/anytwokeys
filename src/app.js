@@ -212,7 +212,7 @@ function show(name) {
   if (name === 'tx') renderTx();
   if (name === 'setup') renderSetup();
   if (name === 'restore') restoreTab(restoreTab.now || 'keys');
-  if (name === 'settings') renderSettings();
+  if (name === 'settings') { renderSettings(); paintCopies(); }
   if (name === 'places') renderLocations();
   if (name === 'place') renderPlace();
   if (name === 'entities') renderEntities();
@@ -4911,7 +4911,7 @@ function openKeyCard(pub) {
       <div class="warn" style="font-size:13px"><b>This key signs for ${uses.length === 1 ? 'one vault' : sats(uses.length) + ' vaults'}, and each loses this cosigner for good:</b><ul style="margin:6px 0 0 18px;padding:0">${uses.map(v => `<li>${esc(v.name)} \u2014 ${v.network === 'mainnet' ? 'mainnet' : esc(v.network)} \u00b7 any ${v.threshold} of ${v.keys.length} keys \u00b7 ${amount(v)}</li>`).join('')}</ul>${uses.some(v => v.keys.length === 1) ? '<div style="margin-top:6px"><b>A vault of one key is lost outright.</b></div>' : '<div style="margin-top:6px">A vault of several keys still spends with the others, but has one fewer to lose; move its coins to a new vault with a replacement key.</div>'}${!here ? '<div style="margin-top:6px">Plug the key in to go on.</div>' : ''}</div>
       ${here ? `<div class="grid2"><div class="field"><div class="label">Its admin PIN</div><input type="password" id="key-reset-pin" autocomplete="off" style="max-width:260px"></div></div>
       <div class="row"><button class="btn" type="button" id="key-reset" style="border-color:var(--no);color:var(--no)">Reset this key\u2019s signing part\u2026</button></div><div class="muted" id="key-reset-note" aria-live="polite"></div>` : ''}</div>`);
-    if (here) askTwice($('#key-reset'), `Wipe the signing part of “${k.name}” (serial ${serialText(here.serial, here.form)})? ${uses.length ? uses.map(v => v.name).join(', ') + (uses.length === 1 ? ' loses' : ' lose') + ' this cosigner for good.' : ''} The key cannot be brought back.`, 'Yes, reset it', async () => {
+    if (here) askTyped($('#key-reset'), `Wipe the signing part of “${k.name}” (serial ${serialText(here.serial, here.form)})? ${uses.length ? uses.map(v => v.name).join(', ') + (uses.length === 1 ? ' loses' : ' lose') + ' this cosigner for good.' : ''} The key cannot be brought back.`, 'erase', 'Yes, reset it', async () => {
       const pin = $('#key-reset-pin').value; $('#key-reset-pin').value = ''; if (!pin) return toast('Enter the admin PIN');
       $('#key-reset').disabled = true; $('#key-reset-note').textContent = 'Resetting\u2026';
       try { store = await invoke('card_reset', { reader: here.reader, adminPin: pin, serial: here.serial }); if (vault) vault = store.vaults.find(v => v.name === vault.name) || vault; toast(`${k.name} is factory-fresh again. Its vaults keep the record of the key it was; a new key can be set up on it.`, 9000); closeKeyCard(); renderKeys(); }
@@ -6881,9 +6881,25 @@ $('#drill-every').onchange = async () => { try { store = await invoke('drill_eve
 // ---------- Settings in sections: the cards are the ones that were always here, shown a section at a time ----------
 // Each card is filed by its heading. "Find a setting" looks through every card's words, whatever section it is in.
 const SET_SECS = [['conn', 'Connections', ['What this app talks to', 'Working offline', 'Network', 'Servers', 'Your own servers', 'Public records', 'Addresses']],
-  ['profile', 'Profile and sync', ['This profile', 'Sync']], ['lock', 'Lock and privacy', ['Lock', 'Places']],
+  ['profile', 'Profile and sync', ['This profile', 'Sync', 'Copies kept on this device']], ['lock', 'Lock and privacy', ['Lock', 'Places']],
   ['acct', 'Accounting', ['Which coins a payment is taken to be', 'Currency']], ['show', 'Display and alerts', ['Appearance', 'What the sidebar shows', 'Notifications']],
   ['tools', 'Recovery and tools', ['Proving a vault can be recovered', 'Engrave anything']], ['about', 'About', ['About']]];
+// The copies of this profile's file kept on this device. Each says what it holds that is not here now, and that
+// can be brought back: added to what is here, never put over it.
+async function paintCopies() {
+  const box = $('#copies-list'); if (!box) return;
+  let list; try { list = await invoke('store_backups'); } catch (e) { box.innerHTML = `<div class="muted" style="font-size:13px">The copies could not be read: ${esc(String(e))}</div>`; return; }
+  if (!list.length) { box.innerHTML = '<div class="muted" style="font-size:13px">No copy yet. The first is made the next time something here changes.</div>'; return; }
+  const day = (d) => { const t = new Date(d + 'T00:00:00Z'); return isNaN(t) ? d : t.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }); };
+  const row = (c, i) => `<div class="tp" style="display:flex;gap:12px;align-items:baseline;justify-content:space-between;padding:8px 0;border-top:1px solid var(--line)"><div style="min-width:0"><div><b>${esc(day(c.day))}</b>${c.before_removal ? ' \u00b7 taken just before a vault was removed' : ''}</div>
+    <div class="muted" style="font-size:13px">${c.unreadable ? 'Could not be opened: ' + esc(c.unreadable) : `${sats(c.vaults.length)} vault${c.vaults.length === 1 ? '' : 's'}` + (c.missing.length ? `. Not here now: <b>${c.missing.map(esc).join(', ')}</b>` : '. Nothing in it is missing here.')}</div></div>
+    ${c.missing.length ? `<button type="button" class="btn small" data-bk="${i}">Bring back\u2026</button>` : ''}</div>`;
+  const first = list.filter(c => c.missing.length || c.unreadable), rest = list.filter(c => !(c.missing.length || c.unreadable));
+  box.innerHTML = first.map(c => row(c, list.indexOf(c))).join('') + (rest.length ? `<details${first.length ? '' : ' open'}><summary class="muted" style="font-size:13px;cursor:pointer;padding:8px 0">${sats(rest.length)} cop${rest.length === 1 ? 'y' : 'ies'} with nothing missing</summary>${rest.map(c => row(c, list.indexOf(c))).join('')}</details>` : '');
+  for (const b of $$('#copies-list [data-bk]')) { const c = list[+b.dataset.bk];
+    askTwice(b, `Bring back ${c.missing.join(', ')} from the copy of ${day(c.day)}? ${c.missing.length === 1 ? 'It is' : 'They are'} added to this profile as ${c.missing.length === 1 ? 'it was' : 'they were'} then. Nothing here is replaced.`, 'Yes, bring back', async () => {
+      try { store = await invoke('store_backup_bring', { file: c.file, names: c.missing }); if (typeof renderTabs === 'function') renderTabs(); $('#copies-said').textContent = `Brought back: ${c.missing.join(', ')}. Open ${c.missing.length === 1 ? 'it' : 'each'} and refresh to read the balance.`; paintCopies(); } catch (e) { fail(e); } }); }
+}
 function paintSetSections() {
   const cards = $$('#set-grid .card').filter(c => !c.parentElement.closest('.card'));
   for (const c of cards) { const h = (c.querySelector('.label') || {}).textContent || ''; c.dataset.sec = (SET_SECS.find(s => s[2].includes(h.trim())) || ['about'])[0]; }
