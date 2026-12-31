@@ -179,7 +179,7 @@ function show(name) {
   const inVault = vault && !APP_LEVEL.has(name);
   paintVtabs(name);
   $$('#vault-tabs .nav').forEach(n => n.classList.toggle('on', !!inVault && n.dataset.vault === vault.name));
-  $('#title').textContent = { overview: 'All vaults', home: vault ? vault.name : 'Vault', activity: 'Activity', send: 'Send', receive: 'Receive', coins: 'Coins', addresses: 'Addresses', vault: 'Vault settings', backup: 'Backup', keys: 'Keys', settings: 'App settings', places: 'Places', security: 'Security', accounting: 'Accounting', add: 'Add a holding', entities: 'Entities', allkeys: 'Keys', setup: 'New vault · enrol keys', restore: addGo.title || 'Restore a vault', sign: 'Sign', messages: 'Messages' }[name] || '';
+  $('#title').textContent = { overview: 'All vaults', home: vault ? vault.name : 'Vault', activity: 'Activity', send: 'Send', receive: 'Receive', coins: 'Coins', addresses: 'Addresses', vault: 'Vault settings', backup: 'Backup', keys: 'Keys', settings: 'App settings', places: 'Places', security: 'Security', accounting: 'Accounting', add: 'Add a holding', entities: 'Owners', allkeys: 'Keys', setup: 'New vault · enrol keys', restore: addGo.title || 'Restore a vault', sign: 'Sign', messages: 'Messages' }[name] || '';
   $('#title-edit').hidden = !(name === 'home' && vault); $('#title-input').hidden = true; $('#title').hidden = false;
   if (name === 'own') $('#title').textContent = ownState.kind === 'split' ? 'Split coin' : 'Combine coins';
   if (name === 'entity') $('#title').textContent = (entityOf(entPage) || {}).name || 'Entity';
@@ -239,9 +239,9 @@ function paintCrumbs(name) {
   }
   if (['allkeys', 'places', 'place'].includes(name)) trail.push(['Security', 'security']);
   else if (APP_LEVEL.has(name)) trail.push(['Any Two Keys', null]);
-  if (name === 'entity') trail.push(['Entities', 'entities']);
+  if (name === 'entity') trail.push(['Owners', 'entities']);
   if (name === 'place') trail.push(['Places', 'places']);
-  const here = { home: '', send: 'Send', receive: 'Receive', backup: 'Backup', keys: recPage.kind === 'key' ? recPage.leaf : 'Keys', settings: 'App settings', places: 'Places', security: 'Security', accounting: 'Accounting', add: 'Add a holding', entities: 'Entities', allkeys: 'Keys', entity: (entityOf(entPage) || {}).name || 'Entity', place: ((store.places || []).find(p => p.id === placePage) || {}).name || 'Location', own: ownState.kind === 'split' ? 'Split coin' : 'Combine coins', setup: 'New vault', restore: 'Restore', sign: 'Sign', messages: 'Messages', tx: name === 'tx' && vault && txView.txid ? txShort() : '', coins: recPage.kind === 'coin' ? recPage.leaf : '', addresses: recPage.kind === 'addr' ? recPage.leaf : '' }[name] || '';
+  const here = { home: '', send: 'Send', receive: 'Receive', backup: 'Backup', keys: recPage.kind === 'key' ? recPage.leaf : 'Keys', settings: 'App settings', places: 'Places', security: 'Security', accounting: 'Accounting', add: 'Add a holding', entities: 'Owners', allkeys: 'Keys', entity: (entityOf(entPage) || {}).name || 'Entity', place: ((store.places || []).find(p => p.id === placePage) || {}).name || 'Location', own: ownState.kind === 'split' ? 'Split coin' : 'Combine coins', setup: 'New vault', restore: 'Restore', sign: 'Sign', messages: 'Messages', tx: name === 'tx' && vault && txView.txid ? txShort() : '', coins: recPage.kind === 'coin' ? recPage.leaf : '', addresses: recPage.kind === 'addr' ? recPage.leaf : '' }[name] || '';
   const el = $('#crumbs'); el.hidden = !trail.length;
   // separators only BETWEEN crumbs: a screen with no name of its own (Home, Activity) used to end in a dangling ›
   const html = trail.map(([t, go]) => (go ? `<a tabindex="0" role="link" data-crumb="${go}">${esc(t)}</a>` : `<span>${esc(t)}</span>`)).join('<span class="sep">›</span>') + (here ? `<span class="sep sep-here">›</span><span class="here">${esc(here)}</span>` : '');
@@ -5224,7 +5224,7 @@ const kindOfVault = (v) => v.node ? 'Lightning node' : v.statement ? 'closed wal
 function entityChips(current, slot, pick) {
   const wrap = document.createElement('div'); wrap.className = 'row'; wrap.style.cssText = 'gap:8px;align-items:center;flex-wrap:wrap';
   const ents = (store.entities || []).slice().sort((a, b) => a.name.localeCompare(b.name));
-  wrap.innerHTML = `<span class="label" style="margin-right:2px">Owner</span>${ents.map(e => `<button type="button" class="vchip" data-ent-pick="${esc(e.id)}" aria-pressed="${current === e.id ? 'true' : 'false'}">${esc(e.name)}</button>`).join('')}<button type="button" class="btn small" data-ent-add>New entity…</button>${current ? '<button type="button" class="linkish" data-ent-clear style="margin-left:4px">Unassigned</button>' : ''}`;
+  wrap.innerHTML = `<span class="label" style="margin-right:2px">Owner</span>${ents.map(e => `<button type="button" class="vchip" data-ent-pick="${esc(e.id)}" aria-pressed="${current === e.id ? 'true' : 'false'}">${esc(e.name)}</button>`).join('')}<button type="button" class="btn small" data-ent-add>New owner…</button>${current ? '<button type="button" class="linkish" data-ent-clear style="margin-left:4px">Unassigned</button>' : ''}`;
   $$('[data-ent-pick]', wrap).forEach(b => b.onclick = () => pick(b.getAttribute('aria-pressed') === 'true' ? null : b.dataset.entPick));
   wrap.querySelector('[data-ent-add]').onclick = () => entityForm(slot, null, (saved) => pick(saved.id));
   const c = wrap.querySelector('[data-ent-clear]'); if (c) c.onclick = () => pick(null);
@@ -5341,10 +5341,10 @@ function fundWords(e) {
 }
 function renderEntity() {
   const card = $('#entity-card'), e = entityOf(entPage);
-  if (!e) { card.innerHTML = '<div class="muted">That entity is no longer here.</div><div class="row"><button class="btn small" type="button" data-go="entities">All entities</button></div>'; $('#ent-summary').innerHTML = ''; return; }
+  if (!e) { card.innerHTML = '<div class="muted">That owner is no longer here.</div><div class="row"><button class="btn small" type="button" data-go="entities">All owners</button></div>'; $('#ent-summary').innerHTML = ''; return; }
   const vs = vaultsOf(e.id), keys = new Map();
   for (const v of vs) for (const k of v.keys) if (k.pubkey && !keys.has(k.pubkey)) keys.set(k.pubkey, k);
-  card.innerHTML = `<div class="txnav"><button class="btn small" type="button" data-go="entities">‹ All entities</button><span class="muted">${esc(e.name)}</span><span></span></div>
+  card.innerHTML = `<div class="txnav"><button class="btn small" type="button" data-go="entities">‹ All owners</button><span class="muted">${esc(e.name)}</span><span></span></div>
     <div class="guide-row"><div class="guide" style="display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:140px;flex-basis:200px">${iconHtml('entity', e.id, 72, entGlyph(e), true)}</div><div class="guide-body">
       <div class="cer-act-title">${esc(e.name)}</div><div class="ent-kind">${esc(kindWord(e.kind))}${e.kind === 'person' && ageOf(e.born) !== null ? ` · ${ageOf(e.born)}` : ''}</div>${e.note ? `<div style="font-size:13.5px;white-space:pre-wrap">${esc(e.note)}</div>` : ''}
       ${e.kind === 'smsf' ? `<div class="label" style="margin-top:6px">Its members</div><div class="muted" style="font-size:13px">${fundWords(e)}</div>` : e.kind === 'trust' ? `<div class="label" style="margin-top:6px">Its beneficiaries</div><div class="muted" style="font-size:13px">${trustWords(e)}</div>` : ''}
@@ -5354,14 +5354,14 @@ function renderEntity() {
       ${keys.size ? `<div class="label" style="margin-top:6px">Its keys</div><div class="muted" style="font-size:13px">${[...keys.values()].map(k => `<b>${esc(k.name)}</b>${placeOf(k.pubkey) ? ' at ' + esc(placeOf(k.pubkey).name) : ''}`).join(' · ')} — <button type="button" class="linkish" data-go="allkeys">every key</button></div>` : ''}
       <div class="label" style="margin-top:6px">Its reports</div>
       <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn small" type="button" data-cgt-report data-scope="entity" data-id="${esc(e.id)}" title="Every disposal across this entity's vaults in a financial year, with the treatment for a ${esc(kindWord(e.kind).toLowerCase())}">CGT report</button><button class="btn small" type="button" data-loss-report data-scope="entity" data-id="${esc(e.id)}" title="Every row marked stolen or lost across this entity's vaults">Stolen and lost report</button><button class="btn small" type="button" data-prov-report data-scope="entity" data-id="${esc(e.id)}" title="Who can link this entity's coins to it: the share of the holding that is KYC, known, private or unclassified, each balance's reason, and the picture over time">Provenance report</button><button class="btn small" type="button" data-funds-report data-scope="entity" data-id="${esc(e.id)}" title="Every coin this entity holds, oldest first: when it came, who can link it and why, how it arrived, what it was worth that day, and the papers kept with it">Source of funds</button></div>
-      <div class="row" style="gap:8px;margin-top:6px"><button class="btn small" type="button" id="ent-edit">Edit</button><button class="btn small" type="button" id="ent-del">Forget this entity</button></div>
+      <div class="row" style="gap:8px;margin-top:6px"><button class="btn small" type="button" id="ent-edit">Edit</button><button class="btn small" type="button" id="ent-del">Forget this owner</button></div>
     </div></div><div id="ent-form"></div>`;
   paintIcons(card);
   $$('#entity-card [data-go-vault]').forEach(r => { const go = () => { vault = store.vaults.find(v => v.name === r.dataset.goVault) || vault; show('home'); }; r.onclick = (ev) => { if (ev.target.closest('button')) return; go(); }; r.onkeydown = (ev) => { if (ev.key === 'Enter') go(); }; });
   $$('#entity-card [data-claim]').forEach(b => b.onclick = () => vaultEntitySet(b.dataset.claim, e.id, renderEntity));
   $$('#entity-card [data-disown]').forEach(b => b.onclick = () => vaultEntitySet(b.dataset.disown, null, renderEntity));
   $('#ent-edit').onclick = () => entityForm($('#ent-form'), e, () => renderEntity());
-  askTwice($('#ent-del'), 'Forget this entity? Its vaults stay; they are simply unassigned again.', 'Yes, forget it', async () => { try { store = await invoke('entity_delete', { id: e.id }); show('entities'); } catch (err) { fail(err); } });
+  askTwice($('#ent-del'), 'Forget this owner? Its vaults stay; they are simply unassigned again.', 'Yes, forget it', async () => { try { store = await invoke('entity_delete', { id: e.id }); show('entities'); } catch (err) { fail(err); } });
   const main = vs.filter(v => v.network === 'mainnet').map(v => v.name), sum = $('#ent-summary');
   if (main.length) renderSummary(sum, main, { title: 'Over time', empty: 'Nothing has arrived in these vaults yet.', extra: `${sats(main.length)} vault${main.length === 1 ? '' : 's'} of ${esc(e.name)}, counted together. A transfer between them is a move, not a sale.` });
   else sum.innerHTML = '<div class="label">Over time</div><div class="sum-empty">No vault on mainnet belongs to this entity yet, so there is nothing to draw.</div>';
@@ -6628,7 +6628,28 @@ $('#cost-method').onchange = async () => { try { store = await invoke('cost_meth
 $('#vs-method').onchange = async () => { const m = $('#vs-method').value || null, name = vault.name;
   try { store = await invoke('vault_cost_method', { name, method: m }); vault = store.vaults.find(v => v.name === name) || vault; methodChanged(); renderVaultSettings(); } catch (e) { fail(e); } };
 $('#drill-every').onchange = async () => { try { store = await invoke('drill_every', { days: +$('#drill-every').value }); paintDrillNudge(); } catch (e) { fail(e); } };
+// ---------- Settings in sections: the cards are the ones that were always here, shown a section at a time ----------
+// Each card is filed by its heading. "Find a setting" looks through every card's words, whatever section it is in.
+const SET_SECS = [['conn', 'Connections', ['Working offline', 'Network', 'Servers', 'Your own servers', 'Public records', 'Addresses']],
+  ['profile', 'Profile and sync', ['This profile', 'Sync']], ['lock', 'Lock and privacy', ['Lock', 'Places']],
+  ['acct', 'Accounting', ['Which coins a payment is taken to be', 'Currency']], ['show', 'Display and alerts', ['What the sidebar shows', 'Notifications']],
+  ['tools', 'Recovery and tools', ['Proving a vault can be recovered', 'Engrave anything']], ['about', 'About', ['About']]];
+function paintSetSections() {
+  const cards = $$('#set-grid .card').filter(c => !c.parentElement.closest('.card'));
+  for (const c of cards) { const h = (c.querySelector('.label') || {}).textContent || ''; c.dataset.sec = (SET_SECS.find(s => s[2].includes(h.trim())) || ['about'])[0]; }
+  const live = SET_SECS.filter(s => cards.some(c => c.dataset.sec === s[0] && !c.hidden));
+  let cur = paintSetSections.cur; if (!live.some(s => s[0] === cur)) cur = paintSetSections.cur = live[0][0];
+  const q = ($('#set-find').value || '').trim().toLowerCase(), box = $('#set-secs'); box.innerHTML = '';
+  for (const [id, label] of live) { const b = document.createElement('button'); b.type = 'button'; b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', !q && id === cur ? 'true' : 'false'); b.dataset.sec = id; b.textContent = label; b.onclick = () => { $('#set-find').value = ''; paintSetSections.cur = id; paintSetSections(); }; box.appendChild(b); }
+  let shown = 0;
+  for (const c of cards) { const on = q ? c.textContent.toLowerCase().includes(q) : c.dataset.sec === cur; c.classList.toggle('sec-off', !on); if (on && !c.hidden) shown++; }
+  $('#set-none').hidden = !q || shown > 0; $('#set-none').textContent = `No setting mentions \u201c${q}\u201d.`;
+}
+$('#set-find').addEventListener('input', paintSetSections);
+// a card that appears or goes later (sync once a profile has it, the profile card) is followed, so no section is left empty
+new MutationObserver(() => { if ($('#s-settings').classList.contains('on')) paintSetSections(); }).observe($('#set-grid'), { subtree: true, attributes: true, attributeFilter: ['hidden'] });
 function renderSettings() {
+  paintSetSections();
   paintCoinsTab();
   $('#cost-method').value = store.settings.cost_method || 'utxo'; paintMethodNote();
   $('#drill-every').value = String(store.settings.drill_days === undefined ? 90 : store.settings.drill_days);

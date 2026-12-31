@@ -96,7 +96,7 @@
 <div class="side" id="side"><button type="button" class="linkish" id="side-close">Close</button>
   <div class="brand"><svg width="26" height="26"><use href="#ring"/></svg>Any Two Keys</div>
   <div class="nav" data-go="overview" id="nav-overview"><svg><use href="#i-overview"/></svg>All vaults</div>
-  <div class="nav" data-go="entities"><svg><use href="#i-entity"/></svg>Entities</div>
+  <div class="nav" data-go="entities"><svg><use href="#i-entity"/></svg>Owners</div>
   <div class="nav" data-go="security"><svg><use href="#i-keys"/></svg>Security</div>
   <div class="nav" data-go="accounting"><svg><use href="#i-book"/></svg>Accounting</div>
   <div class="nav" data-go="settings"><svg><use href="#i-settings"/></svg>App settings</div>
@@ -426,7 +426,7 @@
         <div class="muted" style="font-size:13.5px;max-width:720px">A person, a company, a trust, a fund — each vault belongs to one, and each return is about one. An entity’s page shows its vaults and the figures across them.</div>
         <div class="muted" id="ent-sum" style="font-size:13px"></div>
         <div class="tp-list" id="ent-list"></div>
-        <div class="row" style="margin-top:12px;gap:8px;flex-wrap:wrap"><button class="btn primary" type="button" id="ent-new">New entity</button><button class="btn small" type="button" data-cgt-report data-scope="all" title="Every disposal across every mainnet vault in a financial year — for the whole picture; a return is still per entity">CGT report, all vaults</button><button class="btn small" type="button" data-loss-report data-scope="all" title="Every row marked stolen or lost across every vault">Stolen and lost, all vaults</button><button class="btn small" type="button" data-prov-report data-scope="all" title="Who can link the coins across every mainnet vault">Provenance, all vaults</button><button class="btn small" type="button" data-funds-report data-scope="all" title="Every coin held across every mainnet vault, oldest first, with who can link it and why">Source of funds, all vaults</button></div>
+        <div class="row" style="margin-top:12px;gap:8px;flex-wrap:wrap"><button class="btn primary" type="button" id="ent-new">New owner</button><button class="btn small" type="button" data-cgt-report data-scope="all" title="Every disposal across every mainnet vault in a financial year — for the whole picture; a return is still per entity">CGT report, all vaults</button><button class="btn small" type="button" data-loss-report data-scope="all" title="Every row marked stolen or lost across every vault">Stolen and lost, all vaults</button><button class="btn small" type="button" data-prov-report data-scope="all" title="Who can link the coins across every mainnet vault">Provenance, all vaults</button><button class="btn small" type="button" data-funds-report data-scope="all" title="Every coin held across every mainnet vault, oldest first, with who can link it and why">Source of funds, all vaults</button></div>
         <div id="ent-form-slot"></div>
       </div>
     </section>
@@ -822,7 +822,8 @@
     </section>
 
     <section id="s-settings" class="screen">
-      <div class="grid2" style="align-items:start;max-width:1000px">
+      <div id="set-head"><input id="set-find" placeholder="Find a setting" autocomplete="off" spellcheck="false" aria-label="Find a setting" style="max-width:280px"><div class="seg" id="set-secs" role="radiogroup" aria-label="Section of settings"></div><span class="muted" id="set-none" role="status" style="font-size:13.5px" hidden></span></div>
+      <div class="grid2" id="set-grid" style="align-items:start;max-width:1000px">
         <div style="display:flex;flex-direction:column;gap:18px">
           <div class="card"><div class="label">Which coins a payment is taken to be</div>
             <div class="field"><label class="cap" for="cost-method">Cost method</label><select id="cost-method" style="max-width:420px"><option value="utxo">The coins actually spent (specific identification)</option><option value="fifo">First in, first out</option><option value="average">Average cost (for reference)</option></select></div>
