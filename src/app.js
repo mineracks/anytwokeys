@@ -114,7 +114,7 @@ function problemsAge() { for (const p of [...$('#problems').children]) { if (p.d
 // which are kept out of sight for that); the tabs are drawn from what those rules left.
 const VTABS = [['Summary', ['home'], [['home', 'Summary']]], ['Activity', ['activity', 'tx'], [['activity', 'Activity']]],
   ['Coins', ['coins', 'addresses', 'own'], [['coins', 'Coins'], ['addresses', 'Addresses']]],
-  ['Keys', ['keys', 'backup', 'metal'], [['keys', 'Keys'], ['backup', 'Backup'], ['metal', 'Shares and metal']]],
+  ['Keys', ['keys', 'key', 'backup', 'metal'], [['keys', 'Keys'], ['backup', 'Backup'], ['metal', 'Shares and metal']]],
   ['More', ['vault', 'messages'], [['vault', 'Vault settings'], ['messages', 'Messages']]]];
 const SEC_TABS = [['Vaults', ['security']], ['Keys', ['allkeys']], ['Places', ['places', 'place']], ['Recovery', ['recovery']], ['Engraving', ['engrave']]];
 function paintVtabs(name) {
@@ -129,7 +129,7 @@ function paintVtabs(name) {
   let sub = '';
   $('#vt-tabs').innerHTML = VTABS.map(([label, screens, subs]) => { const open = subs.filter(([go]) => can(go)); if (!open.length) return '';
     const on = screens.includes(name);
-    if (on && open.length > 1) sub = open.map(([go, l]) => `<button type="button" data-go="${go}"${go === name || (go === 'coins' && name === 'own') ? ' aria-current="page"' : ''}>${l}</button>`).join('');
+    if (on && open.length > 1) sub = open.map(([go, l]) => `<button type="button" data-go="${go}"${go === name || (go === 'coins' && name === 'own') || (go === 'keys' && name === 'key') ? ' aria-current="page"' : ''}>${l}</button>`).join('');
     // the group's own name only when its first screen is there: a wallet with no Keys screen has a Backup tab, not a Keys one
     return `<button type="button" data-go="${open[0][0]}"${on ? ' aria-current="page"' : ''}>${open.length === 1 || open[0][0] !== subs[0][0] ? open[0][1] : label}</button>`; }).join('');
   $('#vt-sub').innerHTML = sub; $('#vt-sub').hidden = !sub;
@@ -139,8 +139,8 @@ function paintVtabs(name) {
 // Every screen shown is remembered with what it was showing, so Back (and Escape) return to it. A screen redrawn in
 // place is not a step; a vault that has since been forgotten is skipped.
 const trail = [];
-const whereNow = (name) => ({ name, vault: vault ? vault.name : null, tx: name === 'tx' ? txView.txid : null, txh: txView.height, viaAct: !!txView.viaAct, ent: name === 'entity' ? entPage : null, place: name === 'place' ? placePage : null });
-const sameWhere = (a, b) => a && b && a.name === b.name && a.vault === b.vault && a.tx === b.tx && a.ent === b.ent && a.place === b.place;
+const whereNow = (name) => ({ name, vault: vault ? vault.name : null, tx: name === 'tx' ? txView.txid : null, txh: txView.height, viaAct: !!txView.viaAct, ent: name === 'entity' ? entPage : null, place: name === 'place' ? placePage : null, key: name === 'key' ? recPage.id : null });
+const sameWhere = (a, b) => a && b && a.name === b.name && a.vault === b.vault && a.tx === b.tx && a.ent === b.ent && a.place === b.place && a.key === b.key;
 function goBack() {
   while (trail.length) {
     const w = trail.pop();
@@ -150,6 +150,7 @@ function goBack() {
     if (w.name === 'tx') { txView.txid = w.tx; txView.height = w.txh; txView.viaAct = w.viaAct; }
     if (w.name === 'entity') entPage = w.ent;
     if (w.name === 'place') placePage = w.place;
+    if (w.name === 'key') { const k = vault && vault.keys.find(k => k.pubkey === w.key); if (!k) continue; recPage.kind = 'key'; recPage.id = w.key; recPage.leaf = k.name; }
     if (changed) { rememberVault(vault); paintNet(); }
     show.back = true; try { show(w.name); } finally { show.back = false; }
     return true;
@@ -170,7 +171,7 @@ function show(name) {
   const first = ['setup', 'restore'].includes(name) && !vault;
   $('#welcome').hidden = true; $('#shell').hidden = false;
   $$('.screen').forEach(s => s.classList.toggle('on', s.id === 's-' + name));
-  const navName = name === 'sign' ? (paintCrumbs.via || 'send') : name === 'tx' ? 'activity' : ['allkeys', 'places', 'place', 'recovery', 'engrave'].includes(name) ? 'security' : name;   // Sign has no sidebar entry of its own: light the screen it came from
+  const navName = name === 'sign' ? (paintCrumbs.via || 'send') : name === 'tx' ? 'activity' : name === 'key' ? (keyFrom === 'allkeys' ? 'security' : 'keys') : ['allkeys', 'places', 'place', 'recovery', 'engrave'].includes(name) ? 'security' : name;   // Sign has no sidebar entry of its own: light the screen it came from
   $$('.nav[data-go]').forEach(n => n.classList.toggle('on', n.dataset.go === navName));
   // the vault you are in stays lit on every screen that is about it, matching the breadcrumb; not while making another, nor in app settings
   // a watched wallet has no keys here: the screens that would sign are not offered at all
@@ -190,7 +191,7 @@ function show(name) {
   const inVault = vault && !APP_LEVEL.has(name);
   paintVtabs(name);
   $$('#vault-tabs .nav').forEach(n => n.classList.toggle('on', !!inVault && n.dataset.vault === vault.name));
-  $('#title').textContent = { overview: 'All vaults', home: vault ? vault.name : 'Vault', activity: 'Activity', send: 'Send', receive: 'Receive', coins: 'Coins', addresses: 'Addresses', vault: 'Vault settings', backup: 'Backup', metal: 'Shares and metal', keys: 'Keys', settings: 'App settings', places: 'Places', security: 'Security', accounting: 'Accounting', add: 'Add a holding', allact: 'Activity', recovery: 'Recovery', engrave: 'Engraving', contacts: 'Saved addresses', entities: 'Owners', allkeys: 'Keys', setup: 'A new vault', restore: addGo.title || 'Restore a vault', sign: 'Sign', messages: 'Messages' }[name] || '';
+  $('#title').textContent = { overview: 'All vaults', home: vault ? vault.name : 'Vault', activity: 'Activity', send: 'Send', receive: 'Receive', coins: 'Coins', addresses: 'Addresses', vault: 'Vault settings', backup: 'Backup', metal: 'Shares and metal', keys: 'Keys', key: recPage.leaf || 'Key', settings: 'App settings', places: 'Places', security: 'Security', accounting: 'Accounting', add: 'Add a holding', allact: 'Activity', recovery: 'Recovery', engrave: 'Engraving', contacts: 'Saved addresses', entities: 'Owners', allkeys: 'Keys', setup: 'A new vault', restore: addGo.title || 'Restore a vault', sign: 'Sign', messages: 'Messages' }[name] || '';
   $('#title-edit').hidden = !(name === 'home' && vault); $('#title-input').hidden = true; $('#title').hidden = false;
   if (name === 'own') $('#title').textContent = ownState.kind === 'split' ? 'Split coin' : 'Combine coins';
   if (name === 'entity') $('#title').textContent = (entityOf(entPage) || {}).name || 'Owner';
@@ -200,7 +201,7 @@ function show(name) {
   if (checkNode.net !== (vault ? vault.network : store.settings.network)) checkNode();
   if (!['tx', 'addresses', 'coins', 'keys', 'place'].includes(name) && $('#tx-notes').parentElement !== recHome) recHome.appendChild($('#tx-notes'));
   if (name !== 'restore') stopCam();
-  if (name !== 'keys' && recPage.kind === 'key') closeKeyCard(false);
+  if (name !== 'key' && recPage.kind === 'key') closeKeyCard(false);
   if (name !== 'sign') stopQr();
   if (name !== 'keys') hideDesc();
   if (name === 'home') { paintVaultCard(); renderHomeSummary(); syncIfStale(); labelsSync(); paintDrillNudge(); }   // the picture belongs to the vault being shown, not the one left behind
@@ -215,6 +216,7 @@ function show(name) {
   if (name === 'send') { paintPaySteps(1); paintSendUnit(); closeBook(); paintTo(); loadFees(); if (vault && !vault._coins) sync().then(() => { renderCoins(); sendPreview(); }); else { renderCoins(); sendPreview(); } paintExtSend(); paintSendFrom(); }
   if (name === 'messages') renderMessages();
   if (name === 'keys') renderKeys();
+  if (name === 'key') paintKeyPage();
   if (name === 'tx') renderTx();
   if (name === 'setup') renderSetup();
   if (name === 'restore') restoreTab(restoreTab.now || 'keys');
@@ -242,20 +244,20 @@ const entityOf = (id) => (store.entities || []).find(e => e.id === id) || null;
 function paintCrumbs(name) {
   const trail = [];
   if (['setup', 'restore'].includes(name)) trail.push(['Any Two Keys', null], ['Add a holding', 'add']);
-  else if (name === 'keys' && recPage.kind === 'key' && keyFrom === 'allkeys') trail.push(['Security', 'security'], ['Keys', 'allkeys']);
+  else if (name === 'key' && keyFrom === 'allkeys') trail.push(['Security', 'security'], ['Keys', 'allkeys']);
   else if (!APP_LEVEL.has(name) && vault) {
     if (name !== 'home') trail.push([vault.name, 'home']);
     if (name === 'sign') trail.push(paintCrumbs.via === 'messages' ? ['Messages', 'messages'] : paintCrumbs.via === 'own' ? ['Coins', 'coins'] : ['Send', 'send']);
     if (name === 'own') trail.push(['Coins', 'coins']);
     if (name === 'tx') trail.push(['Activity', 'activity']);
     if ((name === 'coins' && recPage.kind === 'coin') || (name === 'addresses' && recPage.kind === 'addr')) trail.push([name === 'coins' ? 'Coins' : 'Addresses', name]);
-    if (name === 'keys' && recPage.kind === 'key') trail.push(['Keys', 'keys']);
+    if (name === 'key') trail.push(['Keys', 'keys']);
   }
   if (['allkeys', 'places', 'place', 'recovery', 'engrave'].includes(name)) trail.push(['Security', 'security']);
   else if (APP_LEVEL.has(name) && !['setup', 'restore'].includes(name)) trail.push(['Any Two Keys', null]);
   if (name === 'entity') trail.push(['Owners', 'entities']);
   if (name === 'place') trail.push(['Places', 'places']);
-  const here = { home: '', send: 'Send', receive: 'Receive', backup: 'Backup', metal: 'Shares and metal', keys: recPage.kind === 'key' ? recPage.leaf : 'Keys', settings: 'App settings', places: 'Places', security: 'Security', accounting: 'Accounting', add: 'Add a holding', allact: 'Activity', recovery: 'Recovery', engrave: 'Engraving', contacts: 'Saved addresses', entities: 'Owners', allkeys: 'Keys', entity: (entityOf(entPage) || {}).name || 'Entity', place: ((store.places || []).find(p => p.id === placePage) || {}).name || 'Location', own: ownState.kind === 'split' ? 'Split coin' : 'Combine coins', setup: 'New vault', restore: addGo.title || 'Bring back a vault', sign: 'Sign', messages: 'Messages', tx: name === 'tx' && vault && txView.txid ? txShort() : '', coins: recPage.kind === 'coin' ? recPage.leaf : '', addresses: recPage.kind === 'addr' ? recPage.leaf : '' }[name] || '';
+  const here = { home: '', send: 'Send', receive: 'Receive', backup: 'Backup', metal: 'Shares and metal', keys: 'Keys', key: recPage.leaf || 'Key', settings: 'App settings', places: 'Places', security: 'Security', accounting: 'Accounting', add: 'Add a holding', allact: 'Activity', recovery: 'Recovery', engrave: 'Engraving', contacts: 'Saved addresses', entities: 'Owners', allkeys: 'Keys', entity: (entityOf(entPage) || {}).name || 'Entity', place: ((store.places || []).find(p => p.id === placePage) || {}).name || 'Location', own: ownState.kind === 'split' ? 'Split coin' : 'Combine coins', setup: 'New vault', restore: addGo.title || 'Bring back a vault', sign: 'Sign', messages: 'Messages', tx: name === 'tx' && vault && txView.txid ? txShort() : '', coins: recPage.kind === 'coin' ? recPage.leaf : '', addresses: recPage.kind === 'addr' ? recPage.leaf : '' }[name] || '';
   const el = $('#crumbs'); el.hidden = !trail.length;
   // separators only BETWEEN crumbs: a screen with no name of its own (Home, Activity) used to end in a dangling ›
   const html = trail.map(([t, go]) => (go ? `<a tabindex="0" role="link" data-crumb="${go}">${esc(t)}</a>` : `<span>${esc(t)}</span>`)).join('<span class="sep">›</span>') + (here ? `<span class="sep sep-here">›</span><span class="here">${esc(here)}</span>` : '');
@@ -5009,10 +5011,10 @@ let keyCardOpenUntil = 0;
 function closeKeyCard(repaint = true) {
   if (recPage.kind !== 'key') return;
   const d = $('#key-detail'); if (d.contains($('#tx-notes'))) recHome.appendChild($('#tx-notes'));
-  d.hidden = true; d.innerHTML = ''; $('#keys-main').hidden = false; recPage.kind = null; recPage.id = null; recPage.leaf = '';
+  d.innerHTML = ''; recPage.kind = null; recPage.id = null; recPage.leaf = '';
   const from = keyFrom; keyFrom = null;
-  if (repaint && from === 'allkeys') { show('allkeys'); return; }
-  if (repaint) paintCrumbs('keys');
+  // a key is a page of its own: leaving it is going back to where it was opened from
+  if (repaint && !goBack()) show(from === 'allkeys' ? 'allkeys' : 'keys');
 }
 // the vault whose record holds what is kept with a key that signs for several: the first that has it, always the same one
 const keyHome = (pub) => store.vaults.find(v => v.keys.some(k => k.pubkey === pub)) || null;
@@ -5020,7 +5022,13 @@ function openKeyCard(pub) {
   if (!vault) return; const i = vault.keys.findIndex(k => k.pubkey === pub); if (i < 0) return;
   const k = vault.keys[i];
   recPage.kind = 'key'; recPage.id = pub; recPage.leaf = k.name;
-  $('#keys-main').hidden = true; const d = $('#key-detail'); d.hidden = false;
+  show('key');
+}
+// The key's page, painted by the router whenever it is shown: opened from a list, or come back to.
+function paintKeyPage() {
+  const pub = recPage.id; if (!vault || recPage.kind !== 'key') return show('keys');
+  const i = vault.keys.findIndex(k => k.pubkey === pub); if (i < 0) { recPage.kind = null; return show('keys'); }
+  const k = vault.keys[i], d = $('#key-detail');
   // a card's key, or a device's (a SeedSigner, a Coldcard) named by fingerprint and path
   const bare = /^0[23][0-9a-f]{64}$/i.test(pub), ext = bare ? [] : (/^\[([0-9a-f]{8})\/([^\]]+)\](\S+)$/i.exec(pub) || []);
   const card = bare ? cards.find(c => c.pubkey === pub) : null, pf = bare ? packedForm(pub) : 0;
@@ -5050,7 +5058,6 @@ function openKeyCard(pub) {
   $('#key-back').onclick = () => closeKeyCard();
   paintIcons(d);
   paintKeyPrivate();
-  paintCrumbs('keys');
   // ---- the key's signing part can be wiped: a factory reset of its OpenPGP applet, under its admin PIN ----
   if (bare) {
     const here = cards.find(c => c.pubkey === pub);
@@ -5315,7 +5322,7 @@ function openKeyFromApp(pub) {
   // was selected is put back when the person goes on to anything that is not that vault's own screens
   if (!show.keyWas) show.keyWas = { name: vault ? vault.name : null };
   keyFrom = 'allkeys'; vault = store.vaults.find(v => v.name === home.name) || home;
-  show.keyHold = true; show('keys'); show.keyHold = false; openKeyCard(pub);
+  show.keyHold = true; try { openKeyCard(pub); } finally { show.keyHold = false; }
 }
 // ---------- Activity across the whole profile: every vault's payments in one list ----------
 // One row per payment; a move between the person's own vaults is one row (the side it left), not two. Rows can be
@@ -5880,7 +5887,7 @@ function renderEntity() {
 }
 function renderKeys(force) {
   if (!vault) return;
-  if (recPage.kind === 'key' && !vault.keys.some(k => k.pubkey === recPage.id)) closeKeyCard(false);
+  if (recPage.kind === 'key' && !vault.keys.some(k => k.pubkey === recPage.id)) { recPage.kind = null; recPage.id = null; recPage.leaf = ''; }
   paintKeyLife();
   if (force || !keysBusy()) { $('#keys-list').innerHTML = vault.keys.map(vaultKeyRow).join(''); paintSealSlots(); }
   invoke('vault_recovery', { name: vault.name }).then(l => { if (vault._recovery !== l) hideDesc.shown = false; vault._recovery = l; paintDesc(); }); $('#keys-k').textContent = vault.threshold; $$('.keys-k2').forEach(e => e.textContent = vault.threshold);
