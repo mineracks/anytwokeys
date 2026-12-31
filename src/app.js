@@ -710,6 +710,13 @@ async function renderTx() {
   fiat.hidden = !(f && f.net !== null && (f.quote || facts.now));
   if (!fiat.hidden) { fiat.textContent = [f.quote ? worth(Math.abs(f.net), f.quote, facts.ccy) + ' then' : '', facts.now ? worth(Math.abs(f.net), facts.now, facts.ccy) + ' now' : ''].filter(Boolean).join(' · '); fiat.title = f.quote ? basisWords(f.quote, facts.ccy) : ''; }
   $('#tx-when').textContent = f && f.time ? new Date(f.time * 1000).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : (txView.height > 0 ? '' : 'Not in a block yet');
+  { // the payment in one plain sentence, before the figures: what happened, to whom, when
+    const said = $('#tx-said'), lab = labelOf(key), when = f && f.time ? new Date(f.time * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' }) : '';
+    const peers = f ? (facts.transfers || {})[txid] : null, move = f ? (peers ? peers.join(', ') : transferText(facts, txid) ? 'your own addresses' : '') : '';
+    const amount = f && f.net !== null ? (inSats(vault) ? `${sats(Math.abs(f.net))} sats` : unitAmount(vault, f.net)) : '';
+    said.hidden = !amount;
+    if (amount) said.textContent = (move ? (f.net < 0 ? `${amount} moved from ${vault.name} to ${move}` : `${amount} moved into ${vault.name} from ${move}`) : f.net < 0 ? `${vault.name} paid ${amount}${lab ? ' \u2014 ' + lab : ''}` : f.net > 0 ? `${amount} arrived in ${vault.name}${lab ? ' \u2014 ' + lab : ''}` : `Nothing changed hands in ${vault.name}`)
+      + (when ? ` on ${when}.` : txView.height > 0 ? '.' : ', and is not in a block yet.'); }
   if (document.activeElement !== $('#tx-label')) $('#tx-label').value = labelOf(key);
   if (document.activeElement !== $('#tx-note')) $('#tx-note').value = (vault.notes || {})[key] || '';
   fitNote(); if (renderTx.last !== name + txid) { renderTx.last = name + txid; recSaid(''); }
@@ -5322,7 +5329,15 @@ async function renderAccounting() {
   reps.hidden = false;
   const attr = ent ? `data-scope="entity" data-id="${esc(ent.id)}"` : 'data-scope="all"';
   reps.innerHTML = `<div class="label">Reports</div><div class="muted" style="font-size:13.5px">${missing.length ? `<span class="warn">${sats(missing.length)} to finish first:</span> a report saved now carries the gaps above.` : 'Ready: nothing is missing for this year.'}</div>
-    <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn small" type="button" data-cgt-report ${attr}>Gains and losses report</button><button class="btn small" type="button" data-loss-report ${attr}>Stolen and lost report</button><button class="btn small" type="button" data-prov-report ${attr}>Who can link the coins</button></div>`;
+    <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn small" type="button" data-cgt-report ${attr}>Gains and losses report</button><button class="btn small" type="button" data-loss-report ${attr}>Stolen and lost report</button><button class="btn small" type="button" data-prov-report ${attr}>Who can link the coins</button><button class="btn small" type="button" id="acc-csv">This year as CSV</button></div><div class="muted saved-line" id="acc-csv-said" role="status"></div>`;
+  $('#acc-csv').onclick = async () => {
+    const q = (t) => '"' + String(t == null ? '' : t).replace(/"/g, '""') + '"', n2 = (x) => x === null || x === undefined ? '' : x.toFixed(2);
+    const out = ['kind,date_utc,vault,id,label,sats,what_it_was,fetched_or_worth,cost,gain,held_over_12_months'];
+    for (const d of ds) { const cost = d.lots.length && d.lots.every(l => l.cost !== null) ? d.lots.reduce((a, l) => a + l.cost, 0) : null, gain = cost === null || d.r.proceeds === null ? null : d.r.proceeds - cost, long = d.lots.length && d.lots.every(l => l.long === true) ? 'yes' : d.lots.some(l => l.long === true) ? 'part' : d.lots.some(l => l.long === null) ? '' : 'no';
+      out.push(['out', new Date(d.r.t * 1000).toISOString().slice(0, 19).replace('T', ' '), q(d.vault), q(d.txid), q(labelOfIn(d.vault, d.txid)), d.r.sats, q(AA_KIND[d.r.kind] || ''), n2(d.r.proceeds), n2(cost), n2(gain), long].join(',')); }
+    for (const a of ins) out.push(['in', new Date(a.r.time * 1000).toISOString().slice(0, 19).replace('T', ' '), q(a.vault), q(a.r.txid), q(labelOfIn(a.vault, a.r.txid)), a.r.net, q(AA_KIND[a.kind] || ''), a.r.quote ? (a.r.net / 1e8 * a.r.quote.price).toFixed(2) : '', '', '', ''].join(','));
+    try { const file = await invoke('activity_csv_save', { name: `accounts-${sc.title}-${y[0]}`, csv: out.join('\n') + '\n' }); $('#acc-csv-said').textContent = `Saved ${sats(ds.length)} payment${ds.length === 1 ? '' : 's'} out and ${sats(ins.length)} in to ${file}. An empty figure is one that is not known.`; } catch (e) { if (String(e) !== 'cancelled') fail(e); }
+  };
 }
 const labelOfIn = (name, txid) => { const v = store.vaults.find(x => x.name === name); return (v && (v.labels || {})['tx:' + txid]) || ''; };
 // ---------- Security: every vault's standing on one page, worst first, and what can be done about it ----------
