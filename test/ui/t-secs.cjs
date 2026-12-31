@@ -1,0 +1,28 @@
+const { chromium } = require('playwright'); const fs = require('fs');
+const src = fs.readFileSync(__dirname + '/t-home.cjs', 'utf8');
+eval(src.slice(0, src.indexOf('let fails')).replace("const { chromium } = require('playwright'); const fs = require('fs');", '').replace(/^const /gm, 'var '));
+let fails = 0; const check = (n, ok, d = '') => { console.log((ok ? 'ok   ' : 'FAIL ') + n + (!ok && d ? ' — ' + String(d).slice(0, 600) : '')); if (!ok) fails++; };
+(async () => {
+  const b = await chromium.launch(); const pg = await b.newPage({ viewport: { width: 1500, height: 1200 } }); const errs = []; pg.on('pageerror', e => errs.push(String(e)));
+  await pg.addInitScript(mock); await pg.goto('file://' + root + '/src/index.html'); await pg.waitForTimeout(1500);
+  await pg.evaluate(async () => { store = await invoke('store_get'); show('settings'); }); await pg.waitForTimeout(600);
+  const r = await pg.evaluate(async () => { document.querySelector('#sync-card').hidden = false; await new Promise(r => setTimeout(r, 0)); paintSetSections();
+    const secs = [...document.querySelectorAll('#set-secs [data-sec]')].map(b => b.dataset.sec); document.querySelector('#set-secs [data-sec="sync"]').click();
+    const vis = [...document.querySelectorAll('#set-grid .card')].filter(c => !c.parentElement.closest('.card') && !c.hidden && !c.classList.contains('sec-off')).map(c => c.querySelector('.label').textContent.trim()); return { secs, vis }; });
+  const secs = r.secs;
+  check('Settings has Sync, Display and Alerts as sections of their own, and no tools section', ['sync', 'show', 'alerts'].every(x => secs.includes(x)) && !secs.includes('tools'), secs.join(','));
+  const vis = () => pg.evaluate(() => [...document.querySelectorAll('#set-grid .card')].filter(c => !c.parentElement.closest('.card') && !c.hidden && !c.classList.contains('sec-off')).map(c => c.querySelector('.label').textContent.trim()));
+  check('Sync shows only the sync card', JSON.stringify(r.vis) === '["Sync"]', JSON.stringify(r.vis));
+  await pg.click('#set-secs [data-sec="show"]'); await pg.waitForTimeout(200);
+  check('Display shows appearance and the sidebar', JSON.stringify((await vis()).sort()) === JSON.stringify(['Appearance', 'What the sidebar shows']), JSON.stringify(await vis()));
+  await pg.click('#set-secs [data-sec="alerts"]'); await pg.waitForTimeout(200);
+  check('Alerts shows notifications', JSON.stringify(await vis()) === '["Notifications"]', JSON.stringify(await vis()));
+  check('engraving is no longer in Settings', !(await pg.evaluate(() => !!document.querySelector('#set-grid #any-card'))));
+  await pg.evaluate(() => show('security')); await pg.waitForTimeout(500);
+  check('Security has an Engraving tab', (await pg.innerText('#vt-tabs')).includes('Engraving'));
+  await pg.locator('#vt-tabs button', { hasText: 'Engraving' }).click(); await pg.waitForTimeout(500);
+  check('it opens the engraving page, titled, under Security', (await pg.innerText('#title')) === 'Engraving' && (await pg.isVisible('#any-text')) && (await pg.isVisible('#any-go')) && (await pg.locator('#vt-tabs button[aria-current="page"]').innerText()) === 'Engraving');
+  await pg.screenshot({ path: process.env.S + '/engrave.png' });
+  check('no page errors', errs.length === 0, errs.join(' | '));
+  await b.close(); process.exit(fails ? 1 : 0);
+})();

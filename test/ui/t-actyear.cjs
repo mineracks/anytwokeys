@@ -1,0 +1,20 @@
+const { chromium } = require('playwright'); const fs = require('fs');
+const src = fs.readFileSync(__dirname + '/t-home.cjs', 'utf8');
+eval(src.slice(0, src.indexOf('let fails')).replace("const { chromium } = require('playwright'); const fs = require('fs');", '').replace(/^const /gm, 'var '));
+let fails = 0; const check = (n, ok, d = '') => { console.log((ok ? 'ok   ' : 'FAIL ') + n + (!ok && d ? ' — ' + String(d).slice(0, 700) : '')); if (!ok) fails++; };
+(async () => {
+  const b = await chromium.launch(); const pg = await b.newPage({ viewport: { width: 1500, height: 1100 } }); const errs = []; pg.on('pageerror', e => errs.push(String(e)));
+  await pg.addInitScript(mock + `\nH.vault_last = (a) => H.vault_sync(a);`); await pg.goto('file://' + root + '/src/index.html'); await pg.waitForTimeout(1500);
+  await pg.evaluate(() => show('activity')); await pg.waitForTimeout(2000);
+  const n = await pg.evaluate(() => Object.values(txFacts[vault.name].rows).filter(r => r.time).length);
+  check('with one year of payments there is no year control', (await pg.locator('#act-ctl [data-ctl="year"]').count()) === 0);
+  await pg.evaluate(() => { const rows = txFacts[vault.name].rows, k = Object.keys(rows).find(k => rows[k].time); rows[k].time = Date.UTC(2024, 2, 5) / 1000; renderActScreen(); }); await pg.waitForTimeout(300);
+  const opts = await pg.evaluate(() => [...document.querySelectorAll('#act-ctl [data-ctl="year"] option')].map(o => o.textContent));
+  check('with two, a Year control lists them newest first', opts.length === 3 && /^Every/.test(opts[0]) && opts[1] > opts[2], opts.join(' | '));
+  await pg.selectOption('#act-ctl [data-ctl="year"]', { index: 2 }); await pg.waitForTimeout(400);
+  check('choosing a year shows only that year, counted, with Clear', (await pg.locator('#act-all tr').count()) === 1 && (await pg.innerText('#act-count')).startsWith('1 of') && (await pg.innerText('#act-all')).includes('2024'), await pg.innerText('#act-count') + ' / ' + await pg.innerText('#act-all'));
+  await pg.click('#act-clear'); await pg.waitForTimeout(300);
+  check('Clear brings every year back', (await pg.locator('#act-all tr').count()) >= n, await pg.locator('#act-all tr').count());
+  check('no page errors', errs.length === 0, errs.join(' | '));
+  await b.close(); process.exit(fails ? 1 : 0);
+})();

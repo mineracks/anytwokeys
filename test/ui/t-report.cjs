@@ -1,0 +1,24 @@
+const { chromium } = require('playwright'); const fs = require('fs');
+const src = fs.readFileSync(__dirname + '/t-home.cjs', 'utf8');
+eval(src.slice(0, src.indexOf('let fails')).replace("const { chromium } = require('playwright'); const fs = require('fs');", '').replace(/^const /gm, 'var '));
+let fails = 0; const check = (n, ok, d = '') => { console.log((ok ? 'ok   ' : 'FAIL ') + n + (!ok && d ? ' — ' + String(d).slice(0, 700) : '')); if (!ok) fails++; };
+(async () => {
+  const b = await chromium.launch(); const pg = await b.newPage({ viewport: { width: 1500, height: 1100 } }); const errs = []; pg.on('pageerror', e => errs.push(String(e)));
+  await pg.addInitScript(mock + `\nH.vault_last = (a) => H.vault_sync(a); H.report_pdf = (a) => { window.__rep = (window.__rep || 0) + 1; if (window.__cancel) throw 'cancelled'; return '/tmp/' + a.file + '.pdf'; };`); await pg.goto('file://' + root + '/src/index.html'); await pg.waitForTimeout(1500);
+  await pg.evaluate(() => show('accounting')); await pg.waitForTimeout(2000);
+  const start = () => pg.evaluate(() => { window.__out = null; reportPdf({ title: 'Family trust — capital gains 2025–26', subtitle: '2 disposals', file: 'trust-cgt', blocks: [{ kind: 'heading', text: 'Disposals' }, { kind: 'facts', rows: [['Sold', '5,380 sats'], ['Gain', '$12.00 <b>']] }, { kind: 'para', text: 'Not tax advice.' }, { kind: 'chart', chart: { title: 'Worth', from_label: 'Jul 2025', to_label: 'Jun 2026' } }] }).then(p => { window.__out = 'saved ' + p; }, e => { window.__out = 'stopped ' + e; }); });
+  const open = () => pg.evaluate(() => document.querySelector('#report-modal').classList.contains('on'));
+  await start(); await pg.waitForTimeout(300);
+  const body = await pg.innerText('#report-body');
+  check('a report opens as a preview with its headings, figures and notes, and nothing is saved yet', (await open()) && !(await pg.evaluate(() => window.__rep)) && (await pg.innerText('#report-title')).includes('capital gains') && body.includes('Disposals') && body.includes('5,380 sats') && body.includes('Not tax advice') && body.includes('Chart: Worth'), body);
+  check('text from the report is shown as text, not markup', body.includes('$12.00 <b>'));
+  await pg.screenshot({ path: process.env.S + '/report.png' });
+  await pg.evaluate(() => { window.__cancel = true; }); await pg.click('#report-save'); await pg.waitForTimeout(300);
+  check('a save dialog that is cancelled leaves the preview open', (await open()) && (await pg.evaluate(() => window.__rep)) === 1 && (await pg.evaluate(() => window.__out)) === null);
+  await pg.evaluate(() => { window.__cancel = false; }); await pg.click('#report-save'); await pg.waitForTimeout(400);
+  check('saving closes it and hands back where it went', !(await open()) && (await pg.evaluate(() => window.__out)) === 'saved /tmp/trust-cgt.pdf');
+  await start(); await pg.waitForTimeout(300); await pg.keyboard.press('Escape'); await pg.waitForTimeout(300);
+  check('Escape closes it, saves nothing, and stays on the same screen', !(await open()) && (await pg.evaluate(() => window.__rep)) === 2 && (await pg.evaluate(() => window.__out)) === 'stopped cancelled' && (await pg.evaluate(() => document.querySelector('#s-accounting').classList.contains('on'))));
+  check('no page errors', errs.length === 0, errs.join(' | '));
+  await b.close(); process.exit(fails ? 1 : 0);
+})();

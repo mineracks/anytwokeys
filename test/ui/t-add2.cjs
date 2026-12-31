@@ -1,0 +1,32 @@
+const { chromium } = require('playwright'); const fs = require('fs');
+const src = fs.readFileSync(__dirname + '/t-home.cjs', 'utf8');
+eval(src.slice(0, src.indexOf('let fails')).replace("const { chromium } = require('playwright'); const fs = require('fs');", '').replace(/^const /gm, 'var '));
+let fails = 0; const check = (n, ok, d = '') => { console.log((ok ? 'ok   ' : 'FAIL ') + n + (!ok && d ? ' — ' + String(d).slice(0, 700) : '')); if (!ok) fails++; };
+(async () => {
+  const b = await chromium.launch(); const errs = [];
+  // first run: a profile with nothing in it
+  let pg = await b.newPage({ viewport: { width: 1500, height: 1100 } }); pg.on('pageerror', e => errs.push(String(e)));
+  await pg.addInitScript(mock + `\nH.vault_last = (a) => H.vault_sync(a); const __s0 = store; H.store_get = () => { const s = __s0(); s.vaults = []; return s; };`); await pg.goto('file://' + root + '/src/index.html'); await pg.waitForTimeout(1800);
+  const on = async (id) => (await pg.locator('#s-' + id + '.on').count()) === 1;
+  check('a profile with nothing in it opens on the chooser, inside the frame', await on('add') && await pg.locator('.side').isVisible() && !(await pg.locator('#welcome').isVisible()) && await pg.locator('#add-first').isVisible(), await pg.evaluate(() => document.querySelector('.screen.on')?.id));
+  check('with all six choices', (await pg.locator('#add-grid .addway').count()) === 6);
+  await pg.close();
+  pg = await b.newPage({ viewport: { width: 1500, height: 1100 } }); pg.on('pageerror', e => errs.push(String(e)));
+  await pg.addInitScript(mock + `\nH.vault_last = (a) => H.vault_sync(a); H.vault_entity_set = (a) => { window.__own = a; const s = store(); s.entities = store0.entities; s.vaults = store0.vaults; for (const v of s.vaults) if (v.name === a.name) v.entity = a.entity; return s; };`); await pg.goto('file://' + root + '/src/index.html'); await pg.waitForTimeout(1500);
+  const on2 = async (id) => (await pg.locator('#s-' + id + '.on').count()) === 1;
+  await pg.evaluate(() => { store.entities = [{ id: 'e1', name: 'Family trust', kind: 'trust' }]; show('add'); }); await pg.waitForTimeout(300);
+  check('with owners, the chooser asks who owns what is added', await pg.locator('#add-owner-row').isVisible() && !(await pg.locator('#add-first').isVisible()));
+  await pg.selectOption('#add-owner', 'e1');
+  await pg.evaluate(() => { const v = Object.assign(JSON.parse(JSON.stringify(store.vaults[0])), { name: 'new one' }); store.vaults.push(v); window.store0 = { entities: store.entities, vaults: store.vaults }; vault = v; show('home'); }); await pg.waitForTimeout(700);
+  check('the next vault to arrive is given that owner', (await pg.evaluate(() => window.__own && window.__own.name + '|' + window.__own.entity)) === 'new one|e1', JSON.stringify(await pg.evaluate(() => window.__own)));
+  await pg.evaluate(() => { window.__own = null; show('home'); }); await pg.waitForTimeout(400);
+  check('and only once', (await pg.evaluate(() => window.__own)) === null);
+  await pg.evaluate(() => { setup = { k: 2, n: 3, keys: [{ name: 'a', pubkey: 'x' }], network: 'signet' }; show('add'); }); await pg.waitForTimeout(300);
+  check('a vault left part-way is offered to carry on, in place of starting another', await pg.locator('#add-carry').isVisible() && (await pg.innerText('#add-carry')).includes('1 of 3 keys enrolled') && (await pg.locator('#add-grid [data-way="vault"]').count()) === 0);
+  await pg.click('#add-carry-on'); await pg.waitForTimeout(400);
+  check('Carry on returns to it with its keys', await on2('setup') && (await pg.evaluate(() => setup.keys.length)) === 1);
+  await pg.click('#back'); await pg.waitForTimeout(300); await pg.click('#add-carry-drop'); await pg.waitForTimeout(200); await pg.click('#add-carry-drop'); await pg.waitForTimeout(300);
+  check('Discard takes a second press and then offers a new vault again', (await pg.evaluate(() => setup.keys.length)) === 0 && !(await pg.locator('#add-carry').isVisible()) && (await pg.locator('#add-grid [data-way="vault"]').count()) === 1, await pg.innerText('#s-add'));
+  check('no page errors', errs.length === 0, errs.join(' | '));
+  await b.close(); process.exit(fails ? 1 : 0);
+})();

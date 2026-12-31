@@ -1,0 +1,23 @@
+const { chromium } = require('playwright'); const fs = require('fs');
+const src = fs.readFileSync(__dirname + '/t-home.cjs', 'utf8');
+eval(src.slice(0, src.indexOf('let fails')).replace("const { chromium } = require('playwright'); const fs = require('fs');", '').replace(/^const /gm, 'var '));
+let fails = 0; const check = (n, ok, d = '') => { console.log((ok ? 'ok   ' : 'FAIL ') + n + (!ok && d ? ' — ' + String(d).slice(0, 700) : '')); if (!ok) fails++; };
+(async () => {
+  const b = await chromium.launch(); const pg = await b.newPage({ viewport: { width: 1500, height: 1100 } }); const errs = []; pg.on('pageerror', e => errs.push(String(e)));
+  await pg.addInitScript(mock + `\nwindow.__net = 'mainnet'; window.__set = []; const base = H.store_get; H.store_get = () => { const s = base(); s.settings.network = window.__net; return s; };
+    H.settings_set = (a) => { window.__set.push(a.network); window.__net = a.network; return H.store_get(); };`);
+  await pg.goto('file://' + root + '/src/index.html'); await pg.waitForTimeout(1500);
+  await pg.evaluate(async () => { store = await invoke('store_get'); show('add'); }); await pg.waitForTimeout(500);
+  const sel = () => pg.evaluate(() => [...document.querySelectorAll('#add-net [data-net]')].map(b => b.dataset.net + ':' + b.getAttribute('aria-checked')).join(','));
+  check('Add a holding has the network choice, with the one in use marked', (await sel()) === 'mainnet:true,signet:false' && (await pg.innerText('#add-foot')).includes('Each network keeps its own vaults'), await sel());
+  await pg.click('#add-net [data-net="signet"]'); await pg.waitForTimeout(400);
+  check('choosing Signet saves it and offers Undo', (await sel()) === 'mainnet:false,signet:true' && (await pg.evaluate(() => window.__set.join())) === 'signet' && (await pg.innerText('#add-net-said')).includes('Undo'));
+  await pg.click('#add-net-undo'); await pg.waitForTimeout(400);
+  check('Undo puts it back', (await sel()) === 'mainnet:true,signet:false' && (await pg.innerText('#add-net-said')).includes('Put back'));
+  await pg.click('#add-net [data-net="mainnet"]'); await pg.waitForTimeout(200);
+  check('pressing the one already chosen does nothing', (await pg.evaluate(() => window.__set.length)) === 2);
+  await pg.evaluate(() => show('settings')); await pg.waitForTimeout(500);
+  check('Settings no longer has a Network card, and says where the choice is', (await pg.evaluate(() => document.querySelector('#net-pick').closest('.card').hidden)) && (await pg.evaluate(() => document.querySelector('#srv-net-line').textContent)).includes('made where a vault is added'));
+  check('no page errors', errs.length === 0, errs.join(' | '));
+  await b.close(); process.exit(fails ? 1 : 0);
+})();

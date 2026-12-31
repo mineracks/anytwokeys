@@ -1,0 +1,24 @@
+const { chromium } = require('playwright'); const fs = require('fs');
+const src = fs.readFileSync(__dirname + '/t-home.cjs', 'utf8');
+eval(src.slice(0, src.indexOf('let fails')).replace("const { chromium } = require('playwright'); const fs = require('fs');", '').replace(/^const /gm, 'var '));
+let fails = 0; const check = (n, ok, d = '') => { console.log((ok ? 'ok   ' : 'FAIL ') + n + (!ok && d ? ' — ' + String(d).slice(0, 700) : '')); if (!ok) fails++; };
+(async () => {
+  const b = await chromium.launch(); const pg = await b.newPage({ viewport: { width: 1500, height: 1100 } }); const errs = []; pg.on('pageerror', e => errs.push(String(e)));
+  await pg.addInitScript(mock + `\nH.vault_last = (a) => H.vault_sync(a); H.note_set = (a) => { window.__note = a; const s = H.store_get(); s.vaults[0].notes = { ...(s.vaults[0].notes || {}), [a.key]: a.note }; s.vaults[0].more = window.__more; return s; };`); await pg.goto('file://' + root + '/src/index.html'); await pg.waitForTimeout(1500);
+  await pg.evaluate(() => show('accounting')); await pg.waitForTimeout(2500);
+  check('with nothing marked stolen or lost there is no case card', await pg.evaluate(() => document.querySelector('#acc-loss').hidden));
+  const id = await pg.evaluate(() => { const rows = txFacts[store.vaults[0].name].rows, id = Object.keys(rows).find(k => rows[k].net < 0 && rows[k].time); window.__more = { ['tx:' + id]: { disposal: { kind: 'stolen' } } }; store.vaults[0].more = window.__more; show('accounting'); return id; });
+  await pg.waitForTimeout(2000);
+  let t = await pg.evaluate(() => document.querySelector('#acc-loss').hidden ? '(hidden)' : document.querySelector('#acc-loss').innerText);
+  check('a payment marked stolen opens the case: counted, dated, with what is still to do', /1 payment, [0-9,]+ sats/.test(t) && t.includes('stolen from demo vault') && t.includes('Still to do') && t.includes('Report it, and write the reference'), t);
+  await pg.fill('#acc-loss-ref', 'QP2600123456'); await pg.click('#acc-loss-ref-save'); await pg.waitForTimeout(300);
+  check('the reference is saved with the vault and said so', JSON.stringify(await pg.evaluate(() => window.__note)) === JSON.stringify({ name: 'demo vault', key: 'vault:loss-ref', note: 'QP2600123456' }) && (await pg.innerText('#acc-loss-said')).startsWith('Saved'));
+  await pg.evaluate(() => show('accounting')); await pg.waitForTimeout(2000);
+  t = await pg.innerText('#acc-loss');
+  check('drawn again, the reference is there and no longer on the to-do list', (await pg.inputValue('#acc-loss-ref')) === 'QP2600123456' && !t.includes('Report it, and write'), t);
+  await pg.screenshot({ path: process.env.S + '/losscase.png', fullPage: true });
+  await pg.click('#acc-loss [data-loss-open]'); await pg.waitForTimeout(800);
+  check('Open it goes to that payment', (await pg.evaluate(() => document.querySelector('#s-tx').classList.contains('on'))) && (await pg.evaluate((id) => txView && txView.txid === id, id)));
+  check('no page errors', errs.length === 0, errs.join(' | '));
+  await b.close(); process.exit(fails ? 1 : 0);
+})();

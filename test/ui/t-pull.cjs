@@ -1,0 +1,21 @@
+const { chromium } = require('playwright'); const fs = require('fs');
+const src = fs.readFileSync(__dirname + '/t-home.cjs', 'utf8');
+eval(src.slice(0, src.indexOf('let fails')).replace("const { chromium } = require('playwright'); const fs = require('fs');", '').replace(/^const /gm, 'var '));
+let fails = 0; const check = (n, ok, d = '') => { console.log((ok ? 'ok   ' : 'FAIL ') + n + (!ok && d ? ' — ' + String(d).slice(0, 400) : '')); if (!ok) fails++; };
+(async () => {
+  const b = await chromium.launch(); const pg = await b.newPage({ viewport: { width: 1500, height: 1000 } }); const errs = []; pg.on('pageerror', e => errs.push(String(e)));
+  await pg.addInitScript(mock + `\nH.vault_move_start = (a) => { (window.__moves = window.__moves || []).push(a); return { missing: ['x.jpg'] }; }; H.profile_open = () => { window.__opened = true; throw 'stop here'; };`);
+  await pg.goto('file://' + root + '/src/index.html'); await pg.waitForTimeout(1500);
+  await pg.evaluate(() => { profile = { id: 'a', name: 'Work', class: 'private' }; profilesView = { profiles: [profile, { id: 'b', name: 'Fiction', class: 'private' }], current: profile }; renderPull({ id: 'b', name: 'Fiction', class: 'private' }); }); await pg.waitForTimeout(400);
+  await pg.locator('#pull-list [data-pull]').first().click(); await pg.waitForTimeout(200);
+  await pg.locator('#pull-how button[data-how="move"]').click(); await pg.waitForTimeout(200);
+  await pg.click('#pull-go'); await pg.waitForTimeout(300);
+  check('a move asks before it moves', !(await pg.evaluate(() => window.__moves)) && (await pg.innerText('#pull-go')).includes('Yes, move it out of Work') && (await pg.innerText('#pull-bar-say')).includes('no longer be in Work'), await pg.innerText('#pull-bar'));
+  await pg.locator('#pull-how button[data-how="copy"]').click(); await pg.waitForTimeout(200);
+  check('changing to Copy disarms it', (await pg.innerText('#pull-go')).startsWith('Copy'), await pg.innerText('#pull-go'));
+  await pg.locator('#pull-how button[data-how="move"]').click(); await pg.click('#pull-go'); await pg.waitForTimeout(200); await pg.click('#pull-go'); await pg.waitForTimeout(500);
+  const m = await pg.evaluate(() => [window.__moves, sessionStorage.getItem('a2k-said')]);
+  check('the second press moves, and what stayed behind is kept to be said after the reload', m[0] && m[0].length === 1 && m[0][0].keep === false && /1 attachment was not on this computer/.test(m[1] || ''), JSON.stringify(m));
+  check('no page errors', errs.length === 0, errs.join(' | '));
+  await b.close(); process.exit(fails ? 1 : 0);
+})();

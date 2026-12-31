@@ -1,0 +1,22 @@
+const { chromium } = require('playwright'); const fs = require('fs');
+const src = fs.readFileSync(__dirname + '/t-home.cjs', 'utf8');
+eval(src.slice(0, src.indexOf('let fails')).replace("const { chromium } = require('playwright'); const fs = require('fs');", '').replace(/^const /gm, 'var '));
+let fails = 0; const check = (n, ok, d = '') => { console.log((ok ? 'ok   ' : 'FAIL ') + n + (!ok && d ? ' — ' + String(d).slice(0, 700) : '')); if (!ok) fails++; };
+(async () => {
+  const b = await chromium.launch(); const pg = await b.newPage({ viewport: { width: 1500, height: 1100 } }); const errs = [], un = new Set(); pg.on('pageerror', e => errs.push(String(e))); pg.on('console', m => { const k = m.text().match(/unmocked: (\w+)/); if (k) un.add(k[1]); });
+  await pg.addInitScript(mock + `\nH.vault_last = (a) => H.vault_sync(a); H.arrival_set = (a) => { const s = store(); window.__arr = Object.assign(window.__arr || {}, { [a.txid]: a.kind }); for (const v of s.vaults) if (v.name === a.name) { v.more = v.more || {}; for (const [id, k] of Object.entries(window.__arr)) if (k) v.more['tx:' + id] = { arrival: { kind: k } }; } return s; };`); await pg.goto('file://' + root + '/src/index.html'); await pg.waitForTimeout(1500);
+  const on = async (id) => (await pg.locator('#s-' + id + '.on').count()) === 1;
+  await pg.click('.side .nav[data-go="accounting"]'); await pg.waitForTimeout(2500);
+  let t = await pg.innerText('#acc-arrived');
+  const n = await pg.evaluate(() => arrivalsIn(scopeOfAll(), 0, 9e12).length);
+  check('Accounting shows what arrived, all of it not said yet', n > 0 && /WHAT ARRIVED/i.test(t) && t.includes('Not said yet') && t.includes(n + ' not said yet'), t);
+  await pg.locator('#acc-arr-list .tp button').first().click(); await pg.waitForTimeout(900);
+  check('Open it shows the payment, which asks what it was', await on('tx') && (await pg.locator('[data-arrival-of] .opt').count()) === 5, await pg.innerText('#tx-dl').catch(() => ''));
+  await pg.click('[data-arrival-of] .opt[data-kind="income"]'); await pg.waitForTimeout(500);
+  check('the answer is kept and shown as chosen', (await pg.evaluate(() => Object.values(window.__arr)[0])) === 'income' && (await pg.locator('[data-arrival-of] .opt.on').innerText()) === 'Earned or paid to me' && (await pg.innerText('#tx-dl')).includes('income for the year'));
+  await pg.evaluate(() => show('accounting')); await pg.waitForTimeout(900);
+  t = await pg.innerText('#acc-arrived');
+  check('Accounting then counts it under Earned', /Earned or paid to me\s+1\b/.test(t) && (n > 1 ? t.includes((n - 1) + ' not said yet') : t.includes('has been said')), t);
+  check('no page errors', errs.length === 0, errs.join(' | ')); if (un.size) console.log('unmocked:', [...un].join(', '));
+  await b.close(); process.exit(fails ? 1 : 0);
+})();

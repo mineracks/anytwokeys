@@ -1,0 +1,23 @@
+const { chromium } = require('playwright'); const fs = require('fs');
+const src = fs.readFileSync(__dirname + '/t-home.cjs', 'utf8');
+eval(src.slice(0, src.indexOf('let fails')).replace("const { chromium } = require('playwright'); const fs = require('fs');", '').replace(/^const /gm, 'var '));
+let fails = 0; const check = (n, ok, d = '') => { console.log((ok ? 'ok   ' : 'FAIL ') + n + (!ok && d ? ' — ' + String(d).slice(0, 700) : '')); if (!ok) fails++; };
+(async () => {
+  const b = await chromium.launch(); const pg = await b.newPage({ viewport: { width: 1500, height: 1100 } }); const errs = []; pg.on('pageerror', e => errs.push(String(e)));
+  await pg.addInitScript(mock + `\nH.vault_last = (a) => H.vault_sync(a); H.sync_removal_decide = (a) => { window.__dec = a; return { pulled: false, pushed: 1, last: 1 }; };`); await pg.goto('file://' + root + '/src/index.html'); await pg.waitForTimeout(1500);
+  const msg = 'this sync would remove holdings from this device: Savings, Spending. Nothing has been changed here or on the host. [ids:aa11,bb22]';
+  await pg.evaluate((m) => { syncPaint.err = m; document.querySelector('#sync-card').hidden = false; paintSyncRemoval(); show('overview'); }, msg); await pg.waitForTimeout(900);
+  check('the message from the backend is read as names and ids', JSON.stringify(await pg.evaluate(() => syncRemoval())) === JSON.stringify({ names: ['Savings', 'Spending'], ids: ['aa11', 'bb22'] }));
+  let t = await pg.innerText('#ov-attention');
+  check('Overview puts the stopped sync first, with the holdings named', t.indexOf('Sync has stopped') > -1 && t.indexOf('Sync has stopped') < 60 && t.includes('Savings') && t.includes('Decide'), t);
+  await pg.locator('#ov-attention .tp', { hasText: 'Sync has stopped' }).locator('button').click(); await pg.waitForTimeout(500);
+  await pg.evaluate(() => { document.querySelector('#sync-card').hidden = false; document.querySelector('#sync-card').classList.remove('sec-off'); paintSyncRemoval(); });
+  t = await pg.innerText('#sync-removal');
+  check('the Sync card names them, says nothing has changed, and offers keep first', t.includes('Savings') && t.includes('Spending') && t.includes('Nothing has been changed') && (await pg.evaluate(() => document.querySelector('#sync-removal .btn.primary').id)) === 'sync-keep', t);
+  await pg.evaluate(() => document.querySelector('#sync-letgo').click()); await pg.waitForTimeout(200);
+  check('removing takes a second press', !(await pg.evaluate(() => window.__dec)));
+  await pg.evaluate(() => document.querySelector('#sync-keep').click()); await pg.waitForTimeout(500);
+  check('Keep sends the ids with keep', JSON.stringify(await pg.evaluate(() => window.__dec)) === JSON.stringify({ ids: ['aa11', 'bb22'], keep: true }) && (await pg.evaluate(() => syncPaint.err)) === '');
+  check('no page errors', errs.length === 0, errs.join(' | '));
+  await b.close(); process.exit(fails ? 1 : 0);
+})();

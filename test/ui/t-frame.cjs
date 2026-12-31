@@ -1,0 +1,62 @@
+const { chromium } = require('playwright'); const fs = require('fs');
+const src = fs.readFileSync(__dirname + '/t-home.cjs', 'utf8');
+eval(src.slice(0, src.indexOf('let fails')).replace("const { chromium } = require('playwright'); const fs = require('fs');", '').replace(/^const /gm, 'var '));
+let fails = 0; const check = (n, ok, d = '') => { console.log((ok ? 'ok   ' : 'FAIL ') + n + (!ok && d ? ' — ' + String(d).slice(0, 500) : '')); if (!ok) fails++; };
+(async () => {
+  const b = await chromium.launch(); const pg = await b.newPage({ viewport: { width: 1500, height: 1000 } }); const errs = []; pg.on('pageerror', e => errs.push(String(e)));
+  await pg.addInitScript(mock); await pg.goto('file://' + root + '/src/index.html'); await pg.waitForTimeout(1500);
+  const on = async (id) => (await pg.locator('#s-' + id + '.on').count()) === 1;
+  const scr = async () => pg.evaluate(() => document.querySelector('.screen.on').id.slice(2));
+  await pg.evaluate(() => { vault = store.vaults[0]; show('home'); }); await pg.waitForTimeout(500);
+  const start = await pg.evaluate(() => trail.length);
+  await pg.click('#vt-tabs button[data-go="activity"]'); await pg.waitForTimeout(400);
+  check('Back appears once there is somewhere to go back to', await pg.locator('#back').isVisible());
+  await pg.locator('#act-all tr td').first().click(); await pg.waitForTimeout(500);
+  const tx = await pg.evaluate(() => txView.txid);
+  await pg.click('.side .nav[data-go="settings"]'); await pg.waitForTimeout(400);
+  await pg.click('#back'); await pg.waitForTimeout(500);
+  check('Back from Settings returns to the transaction that was open', await on('tx') && (await pg.evaluate(() => txView.txid)) === tx, await scr());
+  await pg.keyboard.press('Escape'); await pg.waitForTimeout(400);
+  check('Escape on a transaction goes back to Activity, not Home', await on('activity'), await scr());
+  await pg.keyboard.press('Escape'); await pg.waitForTimeout(400);
+  check('and again to Home', await on('home'), await scr());
+  check('the trail is back where it began', (await pg.evaluate(() => trail.length)) === start);
+  await pg.evaluate(() => show('home')); check('redrawing the same screen is not a step', (await pg.evaluate(() => trail.length)) === start);
+  // Escape in a box being typed in does not leave
+  await pg.evaluate(() => show('send')); await pg.waitForTimeout(400); await pg.focus('#send-to'); await pg.keyboard.press('Escape'); await pg.waitForTimeout(300);
+  check('Escape while typing stays on the screen', await on('send'));
+  // another vault and back
+  await pg.evaluate(() => { store.vaults.push(Object.assign({}, store.vaults[0], { name: 'other vault' })); renderTabs(); show('home'); }); await pg.waitForTimeout(300);
+  await pg.locator('#vault-tabs .nav', { hasText: 'other vault' }).click(); await pg.waitForTimeout(600);
+  check('another vault opens', (await pg.evaluate(() => vault.name)) === 'other vault');
+  await pg.click('#back'); await pg.waitForTimeout(600);
+  check('Back returns to the vault you were in', (await pg.evaluate(() => vault.name)) === 'demo vault' && await on('home') && (await pg.innerText('#title')).includes('demo vault'), await pg.innerText('#title'));
+  // problems
+  await pg.evaluate(() => { fail('the server said no'); fail('the server said no'); }); await pg.waitForTimeout(200);
+  check('an error is written at the top, once', (await pg.locator('#problems .problem').count()) === 1 && (await pg.innerText('#problems')).includes('the server said no'));
+  await pg.waitForTimeout(7000);
+  check('and is still there seven seconds later', (await pg.locator('#problems .problem').count()) === 1);
+  await pg.evaluate(() => show('activity')); await pg.waitForTimeout(200);
+  check('it survives one move', (await pg.locator('#problems .problem').count()) === 1);
+  await pg.evaluate(() => show('home')); await pg.waitForTimeout(200);
+  check('and is gone after the second', (await pg.locator('#problems .problem').count()) === 0);
+  await pg.evaluate(() => fail('again')); await pg.click('#problems .problem button'); await pg.waitForTimeout(100);
+  check('Dismiss puts it away', (await pg.locator('#problems .problem').count()) === 0);
+  const z = await pg.evaluate(() => [getComputedStyle(document.querySelector('#problems')).zIndex, getComputedStyle(document.querySelector('#lock')).zIndex]);
+  check('it sits above the lock screen', +z[0] > +z[1], z.join(' vs '));
+  // rail
+  const order = await pg.evaluate(() => [...document.querySelectorAll('#side > .nav[data-go], #side > #vault-tabs, #side > .sidefoot')].map(n => n.dataset.go || n.id || n.className));
+  check('the rail holds the whole profile, then the vaults, and nothing of one vault', order.join(',').startsWith('overview,allact,entities,security,accounting,settings,vault-tabs,sidefoot'), order.join(','));
+  check('with few vaults there is no finder', !(await pg.locator('#vault-find').isVisible()));
+  await pg.evaluate(() => { store.entities = [{ id: 'e1', name: 'Family trust', kind: 'trust' }, { id: 'e2', name: 'Personal', kind: 'person' }]; for (let i = 0; i < 9; i++) store.vaults.push(Object.assign({}, store.vaults[0], { name: 'holding ' + i, entity: i < 4 ? 'e1' : i < 7 ? 'e2' : null })); renderTabs(); }); await pg.waitForTimeout(200);
+  const g = await pg.evaluate(() => [...document.querySelectorAll('#vault-tabs .vgroup')].map(x => x.textContent));
+  check('vaults are grouped under their owners, unowned last', g.join('|') === 'Family trust|Personal|No owner', g.join('|'));
+  check('and a finder appears for a long list', await pg.locator('#vault-find').isVisible());
+  await pg.fill('#vault-find', 'holding 5'); await pg.waitForTimeout(200);
+  check('the finder narrows the list', (await pg.locator('#vault-tabs .nav').count()) === 1 && (await pg.innerText('#vault-tabs')).includes('PERSONAL') || (await pg.innerText('#vault-tabs')).toLowerCase().includes('personal'));
+  await pg.fill('#vault-find', 'zzz'); await pg.waitForTimeout(200);
+  check('and says when nothing matches', (await pg.innerText('#vault-tabs')).includes('No vault of that name'));
+  check('no page errors', errs.length === 0, errs.join(' | '));
+  await pg.fill('#vault-find', ''); await pg.screenshot({ path: process.env.S + '/frame.png' });
+  await b.close(); process.exit(fails ? 1 : 0);
+})();

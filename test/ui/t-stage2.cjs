@@ -1,0 +1,48 @@
+const { chromium } = require('playwright'); const fs = require('fs');
+const src = fs.readFileSync(__dirname + '/t-home.cjs', 'utf8');
+eval(src.slice(0, src.indexOf('let fails')).replace("const { chromium } = require('playwright'); const fs = require('fs');", '').replace(/^const /gm, 'var '));
+let fails = 0; const check = (n, ok, d = '') => { console.log((ok ? 'ok   ' : 'FAIL ') + n + (!ok && d ? ' — ' + String(d).slice(0, 600) : '')); if (!ok) fails++; };
+(async () => {
+  const b = await chromium.launch(); const pg = await b.newPage({ viewport: { width: 1500, height: 1100 } }); const errs = []; pg.on('pageerror', e => errs.push(String(e)));
+  await pg.addInitScript(mock + `\nH.vault_last = (a) => H.vault_sync(a);`); await pg.goto('file://' + root + '/src/index.html'); await pg.waitForTimeout(1500);
+  const on = async (id) => (await pg.locator('#s-' + id + '.on').count()) === 1;
+  await pg.evaluate(() => { store.entities = [{ id: 'e1', name: 'Family trust', kind: 'trust' }]; store.vaults.push(Object.assign({}, store.vaults[0], { name: 'other vault', entity: 'e1', _balance: undefined }), Object.assign({}, store.vaults[0], { name: 'practice', network: 'signet', _balance: undefined })); renderTabs(); vault = store.vaults[0]; show('overview'); });
+  await pg.waitForTimeout(2500);
+  let t = await pg.innerText('#ov-holdings');
+  check('Overview lists every holding under its owner', /FAMILY TRUST/i.test(t) && /NO OWNER/i.test(t) && t.includes('demo vault') && t.includes('other vault') && t.includes('practice'), t);
+  check('with a kind and a balance each', t.includes('2 of 3 keys') && t.includes('9,430 sats') && t.includes('10,430 sats'), t);
+  check('and a test-network vault is marked as not counted', /practice[\s\S]*test network · not counted/.test(t), t);
+  t = await pg.innerText('#ov-attention');
+  check('Needs attention names vaults never proved recoverable', t.includes('demo vault') && t.includes('never been proved recoverable') && t.includes('Run a drill'), t);
+  await pg.screenshot({ path: process.env.S + '/s2-overview.png', fullPage: false });
+  await pg.locator('#ov-attention .tp', { hasText: 'other vault' }).locator('button').click(); await pg.waitForTimeout(600);
+  check('its button opens that vault at the drill', await on('backup') && (await pg.evaluate(() => vault.name)) === 'other vault');
+  await pg.click('#back'); await pg.waitForTimeout(600);
+  check('and Back returns to Overview', await on('overview'));
+  await pg.locator('#ov-table [data-open-vault="demo vault"]').click(); await pg.waitForTimeout(700);
+  check('a holding row opens the vault', await on('home') && (await pg.evaluate(() => vault.name)) === 'demo vault');
+  // tabs
+  const tabs = await pg.evaluate(() => [...document.querySelectorAll('#vt-tabs button')].map(b => b.textContent + (b.getAttribute('aria-current') ? '*' : '')));
+  check('the vault page has its tabs, Summary lit', tabs.join(',') === 'Summary*,Activity,Coins,Keys,More', tabs.join(','));
+  check('and Send and Receive beside them', (await pg.innerText('#vt-act')).replace(/\s+/g, ' ') === 'Send Receive', await pg.innerText('#vt-act'));
+  check('the rail no longer shows the vault screens', !(await pg.locator('#side .nav[data-go="send"]').isVisible()) && !(await pg.locator('#side-vault').isVisible()));
+  await pg.click('#vt-tabs button:has-text("Keys")'); await pg.waitForTimeout(500);
+  check('Keys opens Keys with Keys, Backup and Shares and metal beneath', await on('keys') && (await pg.innerText('#vt-sub')).replace(/\s+/g, ' ') === 'Keys Backup Shares and metal', await pg.innerText('#vt-sub'));
+  await pg.click('#vt-sub button:has-text("Backup")'); await pg.waitForTimeout(500);
+  check('Backup opens, and the Keys tab stays lit', await on('backup') && (await pg.getAttribute('#vt-tabs button:has-text("Keys")', 'aria-current')) === 'page' && (await pg.getAttribute('#vt-sub button:has-text("Backup")', 'aria-current')) === 'page');
+  await pg.click('#vt-tabs button:has-text("More")'); await pg.waitForTimeout(500);
+  check('More opens Vault settings, with Messages beside it', await on('vault') && (await pg.innerText('#vt-sub')).includes('Messages'));
+  await pg.click('#vt-act button:has-text("Send")'); await pg.waitForTimeout(500);
+  check('Send opens Send and is the marked button', await on('send') && (await pg.getAttribute('#vt-act button:has-text("Send")', 'class')).includes('primary') && !(await pg.locator('#vt-tabs button[aria-current]').count()));
+  await pg.screenshot({ path: process.env.S + '/s2-send.png' });
+  await pg.evaluate(() => show('settings')); await pg.waitForTimeout(300);
+  check('a screen about the whole profile has no vault tabs', !(await pg.locator('#vtabs').isVisible()));
+  // a watched kind: no Send, no Keys
+  await pg.evaluate(() => { store.vaults.push(Object.assign({}, store.vaults[0], { name: 'exchange acct', keys: [], exchange: { provider: 'Kraken', rows: [], fiat_now: 0, ccy: 'AUD' } })); openVault('exchange acct'); }); await pg.waitForTimeout(700);
+  const t2 = await pg.evaluate(() => [[...document.querySelectorAll('#vt-tabs button')].map(b => b.textContent).join(','), document.querySelector('#vt-act').textContent]);
+  check('an exchange account has no Send, Receive, Coins, Keys or Backup', t2[0] === 'Summary,Activity,Vault settings' && t2[1] === '', JSON.stringify(t2));
+  check('no page errors', errs.length === 0, errs.join(' | '));
+  await pg.evaluate(() => openVault('demo vault')); await pg.waitForTimeout(600); await pg.screenshot({ path: process.env.S + '/s2-home.png' });
+  await pg.setViewportSize({ width: 390, height: 800 }); await pg.waitForTimeout(400); await pg.screenshot({ path: process.env.S + '/s2-phone.png' });
+  await b.close(); process.exit(fails ? 1 : 0);
+})();

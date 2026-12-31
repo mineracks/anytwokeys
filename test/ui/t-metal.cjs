@@ -1,0 +1,24 @@
+const { chromium } = require('playwright'); const fs = require('fs');
+const src = fs.readFileSync(__dirname + '/t-home.cjs', 'utf8');
+eval(src.slice(0, src.indexOf('let fails')).replace("const { chromium } = require('playwright'); const fs = require('fs');", '').replace(/^const /gm, 'var '));
+let fails = 0; const check = (n, ok, d = '') => { console.log((ok ? 'ok   ' : 'FAIL ') + n + (!ok && d ? ' — ' + String(d).slice(0, 700) : '')); if (!ok) fails++; };
+(async () => {
+  const b = await chromium.launch(); const pg = await b.newPage({ viewport: { width: 1500, height: 1200 } }); const errs = []; pg.on('pageerror', e => errs.push(String(e)));
+  await pg.addInitScript(mock + `\nwindow.__watch = false; const base = H.store_get; H.store_get = () => { const s = JSON.parse(JSON.stringify(base())); if (window.__watch) { s.vaults[0].watch = { key: 'xpub6Cat', kinds: ['wpkh'], said: '', sp: null }; s.vaults[0].keys = []; s.vaults[0].threshold = 1; } return s; };`);
+  await pg.goto('file://' + root + '/src/index.html'); await pg.waitForTimeout(1500);
+  await pg.evaluate(async () => { store = await invoke('store_get'); vault = store.vaults[0]; show('backup'); }); await pg.waitForTimeout(700);
+  const sub = () => pg.evaluate(() => [...document.querySelectorAll('#vt-sub button')].map(b => b.textContent.trim() + (b.getAttribute('aria-current') ? '*' : '')).join(' | '));
+  check('under Keys: Keys, Backup, and Shares and metal', (await sub()) === 'Keys | Backup* | Shares and metal', await sub());
+  check('Backup keeps the recovery line and the drill, without the shares card', (await pg.isVisible('#vs-drill')) && !(await pg.isVisible('#vs-shares-note')) && !(await pg.evaluate(() => !!document.querySelector('#s-backup #vs-shares-note'))));
+  await pg.locator('#vt-sub button', { hasText: 'Shares and metal' }).click(); await pg.waitForTimeout(700);
+  check('Shares and metal opens as its own page, titled, with its tab lit', (await pg.innerText('#title')) === 'Shares and metal' && (await pg.evaluate(() => document.querySelector('#s-metal').classList.contains('on'))) && (await sub()).includes('Shares and metal*') && (await pg.evaluate(() => !!document.querySelector('#s-metal #vs-shares-note'))));
+  check('the share controls are painted there', (await pg.locator('#s-metal #vs-shares-k').count()) === 1 && (await pg.evaluate(() => document.querySelector('#vs-shares-n').options.length > 0)));
+  await pg.screenshot({ path: process.env.S + '/metal-page.png' });
+  await pg.evaluate(() => goBack()); await pg.waitForTimeout(500);
+  check('Back returns to Backup', await pg.evaluate(() => document.querySelector('#s-backup').classList.contains('on')));
+  await pg.evaluate(async () => { window.__watch = true; store = await invoke('store_get'); vault = store.vaults[0]; show('backup'); }); await pg.waitForTimeout(700);
+  const tabs = await pg.evaluate(() => [...document.querySelectorAll('#vt-tabs button')].map(b => b.textContent.trim()).join(' | '));
+  check('a watched wallet, which has no Keys screen, has a Backup tab and not a Keys one', tabs.includes('Backup') && !/(^| )Keys( |$)/.test(tabs.replace(/\|/g, ' ')), tabs);
+  check('no page errors', errs.length === 0, errs.join(' | '));
+  await b.close(); process.exit(fails ? 1 : 0);
+})();

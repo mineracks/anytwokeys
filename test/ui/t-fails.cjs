@@ -1,0 +1,28 @@
+const { chromium } = require('playwright'); const fs = require('fs');
+const src = fs.readFileSync(__dirname + '/t-home.cjs', 'utf8');
+eval(src.slice(0, src.indexOf('let fails')).replace("const { chromium } = require('playwright'); const fs = require('fs');", '').replace(/^const /gm, 'var '));
+let fails = 0; const check = (n, ok, d = '') => { console.log((ok ? 'ok   ' : 'FAIL ') + n + (!ok && d ? ' — ' + String(d).slice(0, 700) : '')); if (!ok) fails++; };
+(async () => {
+  const b = await chromium.launch(); const pg = await b.newPage({ viewport: { width: 1500, height: 1100 } }); const errs = []; pg.on('pageerror', e => errs.push(String(e)));
+  await pg.addInitScript(mock + `\nH.vault_last = (a) => H.vault_sync(a); H.activity_csv_save = (a) => { window.__csv = a.csv; return a.name + '.csv'; };`); await pg.goto('file://' + root + '/src/index.html'); await pg.waitForTimeout(1500);
+  const w = (e) => pg.evaluate((e) => signFailWords(e, {}), e);
+  check('a touch that never came says so and that no PIN try was lost', (await w('the key was not touched in time')).head === 'The key was not touched in time');
+  const pin = await w('wrong PIN: 2 tries left');
+  check('a wrong PIN says how many tries are left', pin.head === 'That PIN was not accepted' && pin.next.startsWith('2 tries left'), JSON.stringify(pin));
+  check('a locked PIN sends the person to another key', (await w('PIN blocked')).next.includes('Choose another key'));
+  check('an unplugged key says to plug it back in', (await w('no card in the reader')).head === 'The key is no longer there');
+  check('anything else still says nothing was sent', (await w('status 6f00')).next.includes('Nothing was sent'));
+  await pg.evaluate(() => { renderSign.signFail = signFailWords('wrong PIN: 1 tries left', {}); paintSignFail(); });
+  check('the failure is drawn in the signing card with the raw words folded away', (await pg.evaluate(() => { const b = document.querySelector('#sign-fail'); return !b.hidden && b.querySelector('details') && !b.querySelector('details').open && b.textContent.includes('1 try left'); })));
+  const h = (e) => pg.evaluate((e) => { const d = document.createElement('div'); d.innerHTML = sendFailHtml(e); return d.querySelector('b').textContent; }, e);
+  check('send: coins already used', (await h('bad-txns-inputs-missingorspent')) === 'Not sent: a coin it spends has been used.');
+  check('send: refused for its fee', (await h('min relay fee not met, 110 < 141')) === 'Not sent: the network refused it.');
+  check('send: server unreachable is "not known"', (await h('connection timed out')) === 'Not known whether it was sent.');
+  check('send: already there is not a failure', (await h('Transaction already in block chain')) === 'It had already been sent.');
+  await pg.evaluate(() => { reportPdf({ title: 'T', subtitle: '', file: 'trust-cgt', blocks: [{ kind: 'heading', text: 'Disposals' }, { kind: 'facts', rows: [['Sold, "once"', '5,380 sats']] }, { kind: 'para', text: 'Not tax advice.' }] }).catch(() => {}); }); await pg.waitForTimeout(200);
+  await pg.click('#report-csv'); await pg.waitForTimeout(300);
+  const csv = await pg.evaluate(() => window.__csv);
+  check('any report saves as CSV from its preview, quoted properly', csv.startsWith('section,item,value\n"Disposals","Sold, ""once""","5,380 sats"\n"Disposals","note","Not tax advice."') && (await pg.innerText('#report-said')).includes('Saved as CSV to trust-cgt.csv') && (await pg.evaluate(() => document.querySelector('#report-modal').classList.contains('on'))), csv);
+  check('no page errors', errs.length === 0, errs.join(' | '));
+  await b.close(); process.exit(fails ? 1 : 0);
+})();

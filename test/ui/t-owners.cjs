@@ -1,0 +1,21 @@
+const { chromium } = require('playwright'); const fs = require('fs');
+const src = fs.readFileSync(__dirname + '/t-home.cjs', 'utf8');
+eval(src.slice(0, src.indexOf('let fails')).replace("const { chromium } = require('playwright'); const fs = require('fs');", '').replace(/^const /gm, 'var '));
+let fails = 0; const check = (n, ok, d = '') => { console.log((ok ? 'ok   ' : 'FAIL ') + n + (!ok && d ? ' — ' + String(d).slice(0, 700) : '')); if (!ok) fails++; };
+(async () => {
+  const b = await chromium.launch(); const pg = await b.newPage({ viewport: { width: 1500, height: 1100 } }); const errs = []; pg.on('pageerror', e => errs.push(String(e)));
+  await pg.addInitScript(mock + `\nH.vault_last = (a) => H.vault_sync(a); window.__ent = [{ id: 'e1', name: 'Family trust', kind: 'trust' }, { id: 'e2', name: 'Rowan', kind: 'person' }];
+    H.vault_entity_set = (a) => { window.__set = a; const s = H.store_get(); s.entities = window.__ent; s.vaults[0].entity = a.entity; return s; };`); await pg.goto('file://' + root + '/src/index.html'); await pg.waitForTimeout(1500);
+  await pg.evaluate(() => { store.entities = window.__ent; show('entities'); }); await pg.waitForTimeout(500);
+  let t = await pg.innerText('#s-entities');
+  check('a holding with no owner is listed under the owners, counted in plain words', t.includes('2 owners') && t.includes('1 holding with no owner') && t.includes('demo vault'), t);
+  await pg.selectOption('#ent-noowner select', 'e2'); await pg.waitForTimeout(400);
+  check('choosing an owner assigns it at once and says so with Undo', JSON.stringify(await pg.evaluate(() => window.__set)) === JSON.stringify({ name: 'demo vault', entity: 'e2' }) && (await pg.innerText('#ent-said')).includes('demo vault now belongs to Rowan') && (await pg.evaluate(() => document.querySelector('#ent-noowner').hidden)));
+  await pg.click('#ent-undo'); await pg.waitForTimeout(400);
+  check('Undo takes it off again', (await pg.evaluate(() => window.__set.entity)) === null && !(await pg.evaluate(() => document.querySelector('#ent-noowner').hidden)));
+  await pg.evaluate(() => { store.vaults[0].entity = 'e1'; openEntity('e1'); }); await pg.waitForTimeout(600);
+  await pg.click('#ent-acc'); await pg.waitForTimeout(1500);
+  check('an owner\'s page opens Accounting already set to that owner', (await pg.evaluate(() => document.querySelector('#s-accounting').classList.contains('on') && accState.who === 'e1')));
+  check('no page errors', errs.length === 0, errs.join(' | '));
+  await b.close(); process.exit(fails ? 1 : 0);
+})();
