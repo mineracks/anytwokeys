@@ -1,6 +1,11 @@
 // Any Two Keys — the UI. Every real thing happens in Rust behind `invoke`.
 const { invoke } = window.__TAURI__.core;
 const $ = (s) => document.querySelector(s);
+// The appearance: the system's by default, or the person's own choice, kept on this device (it is about this screen).
+const themePref = () => { try { return localStorage.getItem('a2k-theme') || 'auto'; } catch { return 'auto'; } };
+const isDark = () => { const t = themePref(); return t === 'dark' || (t === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches); };
+function applyTheme() { const t = themePref(); if (t === 'auto') document.documentElement.removeAttribute('data-theme'); else document.documentElement.setAttribute('data-theme', t); }
+applyTheme();
 const $$ = (s, root) => Array.from((root || document).querySelectorAll(s));
 const sats = (n) => (Number(n) || 0).toLocaleString('en-AU');   // || 0: a rounded -0.0004 is 0, never “-0”
 let otherDevices = [];
@@ -925,7 +930,7 @@ function marketRow(name, txid) {
 }
 // the picture is drawn in Rust from tiles on our own host; the window only adds the dot and how sure it is
 async function paintMap(ctx) {
-  const box = $('#tx-map'), want = ctx && ctx.geo ? `${ctx.geo.lat},${ctx.geo.lon},${matchMedia('(prefers-color-scheme: dark)').matches}` : '';
+  const box = $('#tx-map'), want = ctx && ctx.geo ? `${ctx.geo.lat},${ctx.geo.lon},${isDark()}` : '';
   // a place with a name but no position: no map can be drawn, so offer to look the name up rather than show nothing
   if (!want) {
     box.dataset.for = '';
@@ -4963,7 +4968,7 @@ async function drawPlaceMap(box, p) {
   if (!box) return;
   if (p.lat == null || p.lon == null) { box.hidden = true; return; }
   box.hidden = false; box.innerHTML = '<div class="nomap"><span>fetching the map…</span></div>';
-  let pic = null; try { pic = await invoke('tx_map', { lat: p.lat, lon: p.lon, dark: matchMedia('(prefers-color-scheme: dark)').matches }); } catch {}
+  let pic = null; try { pic = await invoke('tx_map', { lat: p.lat, lon: p.lon, dark: isDark() }); } catch {}
   if (!box.isConnected) return;
   box.innerHTML = pic ? `<img alt="Map of the area around ${esc(p.place || p.name)}" src="${pic.png}"><span class="pin"></span><small>© OpenStreetMap</small>` : `<div class="nomap"><b>No map just now</b><span>${p.lat.toFixed(3)}, ${p.lon.toFixed(3)}</span></div>`;
 }
@@ -6860,7 +6865,7 @@ $('#drill-every').onchange = async () => { try { store = await invoke('drill_eve
 // Each card is filed by its heading. "Find a setting" looks through every card's words, whatever section it is in.
 const SET_SECS = [['conn', 'Connections', ['What this app talks to', 'Working offline', 'Network', 'Servers', 'Your own servers', 'Public records', 'Addresses']],
   ['profile', 'Profile and sync', ['This profile', 'Sync']], ['lock', 'Lock and privacy', ['Lock', 'Places']],
-  ['acct', 'Accounting', ['Which coins a payment is taken to be', 'Currency']], ['show', 'Display and alerts', ['What the sidebar shows', 'Notifications']],
+  ['acct', 'Accounting', ['Which coins a payment is taken to be', 'Currency']], ['show', 'Display and alerts', ['Appearance', 'What the sidebar shows', 'Notifications']],
   ['tools', 'Recovery and tools', ['Proving a vault can be recovered', 'Engrave anything']], ['about', 'About', ['About']]];
 function paintSetSections() {
   const cards = $$('#set-grid .card').filter(c => !c.parentElement.closest('.card'));
@@ -6874,6 +6879,10 @@ function paintSetSections() {
   $('#set-none').hidden = !q || shown > 0; $('#set-none').textContent = `No setting mentions \u201c${q}\u201d.`;
 }
 $('#set-find').addEventListener('input', paintSetSections);
+function paintTheme() { const cur = themePref(); $$('#theme-pick [data-theme-is]').forEach(b => b.setAttribute('aria-checked', b.dataset.themeIs === cur ? 'true' : 'false')); }
+$('#theme-pick').addEventListener('click', (e) => { const b = e.target.closest('[data-theme-is]'); if (!b) return; const was = themePref(), set = (t) => { try { localStorage.setItem('a2k-theme', t); } catch {} applyTheme(); paintTheme(); };
+  if (b.dataset.themeIs === was) return; set(b.dataset.themeIs);
+  $('#theme-said').innerHTML = 'Saved on this device. <button type="button" class="linkish">Undo</button>'; $('#theme-said button').onclick = () => { set(was); $('#theme-said').textContent = 'Put back as it was.'; }; });
 // a card that appears or goes later (sync once a profile has it, the profile card) is followed, so no section is left empty
 new MutationObserver(() => { if ($('#s-settings').classList.contains('on')) paintSetSections(); }).observe($('#set-grid'), { subtree: true, attributes: true, attributeFilter: ['hidden'] });
 // What this app talks to, drawn from the settings as they stand: one row per destination, on or off, with what is
@@ -6914,7 +6923,7 @@ function watchSaves() {
 }
 watchSaves();
 function renderSettings() {
-  paintSetSections();
+  paintSetSections(); paintTheme();
   paintCoinsTab();
   $('#cost-method').value = store.settings.cost_method || 'utxo'; paintMethodNote();
   $('#drill-every').value = String(store.settings.drill_days === undefined ? 90 : store.settings.drill_days);
