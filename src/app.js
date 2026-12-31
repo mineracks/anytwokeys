@@ -201,7 +201,7 @@ function show(name) {
   if (name === 'vault') renderVaultSettings();
   if (name === 'backup') { renderVaultSettings(); renderKeys(); }
   if (name === 'overview') renderOverview();
-  if (name === 'send') { paintPaySteps(1); closeBook(); paintTo(); loadFees(); if (vault && !vault._coins) sync().then(() => { renderCoins(); sendPreview(); }); else { renderCoins(); sendPreview(); } paintExtSend(); paintSendFrom(); }
+  if (name === 'send') { paintPaySteps(1); paintSendUnit(); closeBook(); paintTo(); loadFees(); if (vault && !vault._coins) sync().then(() => { renderCoins(); sendPreview(); }); else { renderCoins(); sendPreview(); } paintExtSend(); paintSendFrom(); }
   if (name === 'messages') renderMessages();
   if (name === 'keys') renderKeys();
   if (name === 'tx') renderTx();
@@ -3444,7 +3444,7 @@ function fillDestination(text) {
   if (/^bitcoin:/i.test(t)) {
     const u = t.slice(8); const [addr, q] = u.split('?');
     t = addr;
-    if (q) { const amt = new URLSearchParams(q).get('amount'); if (amt) { $('#send-amount').value = String(Math.round(parseFloat(amt) * 1e8)); } }
+    if (q) { const amt = new URLSearchParams(q).get('amount'); if (amt) { $('#send-unit').value = 'sats'; $('#send-amount').value = String(Math.round(parseFloat(amt) * 1e8)); } }
   }
   $('#send-to').value = t; paintTo.own = null; paintTo();
   toast('Destination filled');
@@ -3499,6 +3499,31 @@ $('#send-all').onchange = () => { $('#send-amount').disabled = $('#send-all').ch
 // The same choice `build` makes (wallet::select answers both), so what is shown here and what gets signed cannot
 // drift apart. Two questions matter and only one of them is on the chain: where the money goes, and what it cost.
 let sendPrev = null, sendPrevErr = '', disposalKind = '', sendSeq = 0;
+// The amount can be typed in sats, in bitcoin, or in the currency prices are shown in; what is built is always sats,
+// and the line under the box says how many, so the figure that will be signed is never out of sight.
+const sendPriceNow = () => { const f = vault && txFacts[vault.name]; return f && f.now && f.ccy && vault.network === 'mainnet' ? { price: f.now.price, ccy: f.ccy } : null; };
+function sendAmountSats() {
+  const raw = ($('#send-amount').value || '').trim(), unit = $('#send-unit').value;
+  if (unit === 'sats') return +(raw.replace(/[^0-9]/g, '') || 0);
+  const n = parseFloat(raw.replace(/[^0-9.]/g, '')); if (!isFinite(n) || n <= 0) return 0;
+  if (unit === 'btc') return Math.round(n * 1e8);
+  const p = sendPriceNow(); return p ? Math.round(n / p.price * 1e8) : 0;
+}
+function paintSendUnit() {
+  const sel = $('#send-unit'), p = sendPriceNow(), had = sel.value;
+  const opts = [['sats', 'sats'], ['btc', 'BTC'], ...(p ? [['fiat', p.ccy]] : [])];
+  if (sel.options.length !== opts.length || (p && sel.options[2] && sel.options[2].textContent !== p.ccy)) { sel.innerHTML = opts.map(([v, t]) => `<option value="${v}">${t}</option>`).join(''); sel.value = opts.some(o => o[0] === had) ? had : 'sats'; }
+  const unit = sel.value, n = sendAmountSats(), eq = $('#send-amount-eq');
+  $('#send-amount').placeholder = unit === 'sats' ? '5000' : unit === 'btc' ? '0.00005' : '25.00';
+  const parts = []; if (n && unit !== 'sats') parts.push(`${sats(n)} sats`); if (n && p && unit !== 'fiat') parts.push(`about ${worth(n, { price: p.price }, p.ccy)} now`); if (unit === 'fiat' && p && n) parts.push('at the price now; the sats are what is sent');
+  eq.hidden = !parts.length || $('#send-all').checked; eq.textContent = parts.length ? '= ' + parts.join(' \u00b7 ') : '';
+}
+// changing the unit keeps the amount: what was typed is rewritten in the new unit
+$('#send-unit').addEventListener('focus', () => { $('#send-unit')._sats = sendAmountSats(); $('#send-unit')._was = $('#send-unit').value; });
+$('#send-unit').onchange = () => { const sel = $('#send-unit'), n = sel._sats || 0, p = sendPriceNow(); sel._sats = n;
+  if (n && !$('#send-all').checked) $('#send-amount').value = sel.value === 'sats' ? String(n) : sel.value === 'btc' ? (n / 1e8).toFixed(8).replace(/0+$/, '').replace(/\.$/, '') : p ? (n / 1e8 * p.price).toFixed(2) : '';
+  paintSendUnit(); sendPreviewSoon(); };
+$('#send-amount').addEventListener('input', () => paintSendUnit());
 const DISPOSALS = [['sold', 'Sold or converted'], ['spent', 'Spent on something'], ['gift', 'Gift'], ['self', 'My own wallet elsewhere'], ['stolen', 'Stolen'], ['lost', 'Lost'], ['', 'Not decided yet']];
 const DISPOSAL_NOTES = { self: 'Not a disposal: no gain is realised and the cost goes with the coins. Their holding period is not carried, because this app cannot see the other wallet.',
   stolen: 'Taken without your consent. A disposal for nothing: the loss is the whole cost of the coins. Keep the evidence with it — this row, the transaction, the addresses the coins went to, and any report to police or an exchange. In Australia this is CGT event C1.',
@@ -3924,7 +3949,7 @@ document.addEventListener('click', async (ev) => {
 
 function sendFields() {
   const to = $('#send-to').value.trim(), all = $('#send-all').checked;
-  const amount = +($('#send-amount').value.replace(/[^0-9]/g, '') || 0);
+  const amount = sendAmountSats();
   return { to, all, amount, rate: feeRate() };
 }
 // What the Send form says, as one string: a built spend remembers it, so a later edit to the form is seen for what it is.
@@ -3935,7 +3960,7 @@ function sendUnbuild() { if (built && built.key) built = null; $('#build-btn').t
 // to alter them. It gives up the built payment, and says so first when signatures are already on it.
 function sendLock(on) {
   $('#s-send').classList.toggle('built', on);
-  for (const id of ['#send-to', '#send-all', '#fee-custom', '#book-to', '#paste-to', '#scan-to', '#coins-all', '#coins-none', '#consolidate']) { const el = $(id); if (el) el.disabled = on; }
+  for (const id of ['#send-to', '#send-all', '#send-unit', '#fee-custom', '#book-to', '#paste-to', '#scan-to', '#coins-all', '#coins-none', '#consolidate']) { const el = $(id); if (el) el.disabled = on; }
   $('#send-amount').disabled = on || $('#send-all').checked;
   $$('#coin-list input, #coin-plans button').forEach(i => { if (on) i.disabled = true; else if (!i.title.startsWith('Frozen')) i.disabled = false; });
   $('#send-change').hidden = !on; $('#send-change').textContent = 'Change the details'; delete $('#send-change').dataset.armed; $('#send-change-note').hidden = true;
@@ -3949,6 +3974,13 @@ $('#send-change').onclick = async () => {
   sendStale = false; sendUnbuild(); paintStaged('send'); sendPreview();
 };
 // what is wrong with the form, said beside the button that was pressed, until the form is touched again
+// What to check a payment against depends on the key about to sign: a security key has no screen, so this window
+// is the only place the payment is shown; a signing device shows it itself, and its screen is the one to believe.
+function signCheck(kind) {
+  const el = $('#sign-check'); el.hidden = !kind;
+  el.innerHTML = kind === 'none' ? '<b>This key has no screen.</b> The details above are the only check there is: read the address in full, and the amount, before you sign.'
+    : kind === 'screen' ? '<b>This device has a screen.</b> Check the address and the amount on the device itself. If it shows something different from this window, believe the device and do not approve.' : '';
+}
 function sendSay(text) { const el = $('#send-said'); el.textContent = text || ''; el.hidden = !text; }
 // where a payment has got to, drawn the same on Send and on Sign
 function paintPaySteps(at) {
@@ -3988,7 +4020,7 @@ function paintReview() {
   if (sendPrevErr) { box.innerHTML = `<div class="warn" style="font-size:14px">${esc(sendPrevErr)}</div>`; return; }
   if (!sendPrev) { box.innerHTML = '<div class="muted">Fill in the destination and amount to see what this spend would do.</div>'; return; }
   const ch = sendPrev.choice, ours = sendPrev.to_ours, k = leavingCost();
-  if (f.all && $('#send-amount').disabled) $('#send-amount').value = sats(ch.send);   // what the recipient gets, read only while Send all is on
+  if (f.all && $('#send-amount').disabled) { $('#send-unit').value = 'sats'; $('#send-amount').value = sats(ch.send); }   // what the recipient gets, read only while Send all is on
   const money_ = (v) => k && k.ccy && v !== null && v !== undefined ? money(v, k.ccy) : null;
   const row = (a, b) => `<div class="row" style="justify-content:space-between;gap:12px"><span class="muted">${a}</span><span style="text-align:right">${b}</span></div>`;
   let out = `<div style="display:flex;flex-direction:column;gap:8px;font-size:14px">
@@ -4046,10 +4078,10 @@ document.addEventListener('click', (e) => {
 
 $('#build-btn').onclick = buildSpend;
 async function buildSpend() {
-  const to = $('#send-to').value.trim(), all = $('#send-all').checked, amount = +($('#send-amount').value.replace(/[^0-9]/g, '') || 0);
+  const to = $('#send-to').value.trim(), all = $('#send-all').checked, amount = sendAmountSats();
   sendSay('');
   if (!to) { $('#send-to').focus(); return sendSay('Enter the address to pay.'); }
-  if (!all && !amount) { $('#send-amount').focus(); return sendSay('Enter an amount in sats, or tick "send everything".'); }
+  if (!all && !amount) { $('#send-amount').focus(); return sendSay($('#send-amount').value.trim() ? 'That amount could not be read. Use digits, with a point for parts of a bitcoin or a dollar.' : 'Enter an amount, or tick "send everything".'); }
   const rate = feeRate();
   if (!rate) return sendSay('Give a fee rate in sats per virtual byte, or choose Slow, Medium or Fast.');
   if (paintReview.block) return sendSay('This vault refuses to mix coins of different provenance. Change the coins, or the policy in Vault settings.');
@@ -4070,7 +4102,7 @@ async function buildSpend() {
 // the Send form back to empty, for after a spend has gone or been given up
 function sendReset() {
   built = null; sendStale = false; coinPick.clear(); sendPrev = null; sendPrevErr = ''; sendSay(''); sendLock(false);
-  $('#send-to').value = ''; $('#send-amount').value = ''; $('#send-amount').disabled = false; $('#send-all').checked = false;
+  $('#send-to').value = ''; $('#send-amount').value = ''; $('#send-amount').disabled = false; $('#send-all').checked = false; $('#send-unit').value = 'sats'; paintSendUnit();
   $('#build-btn').textContent = 'Build transaction'; $('#build-btn').onclick = buildSpend;
 }
 
@@ -4273,7 +4305,7 @@ async function renderSign() {
   $('#message-card').hidden = !(st.ready && staged);
   $('#broadcast-card').hidden = !st.ready || !!staged;
   $('#export-card').hidden = !!staged; $('#export-tx').hidden = !st.ready;
-  if (st.ready) { $('#sign-waiting').hidden = true; $('#act-row').hidden = false; $('#gsteps').hidden = true; $('#guide').hidden = true; $('#guide-toggle').textContent = ''; $('#sign-title').textContent = 'All signatures in'; $('#sign-text').textContent = staged ? 'Produce the signature below; nothing is broadcast.' : 'Nothing has been sent. Review the summary, then send it.'; $('#pin-field').hidden = true; $('#sign-warn').hidden = true; $('#sign-btn').disabled = true;
+  if (st.ready) { signCheck(null); $('#sign-waiting').hidden = true; $('#act-row').hidden = false; $('#gsteps').hidden = true; $('#guide').hidden = true; $('#guide-toggle').textContent = ''; $('#sign-title').textContent = 'All signatures in'; $('#sign-text').textContent = staged ? 'Produce the signature below; nothing is broadcast.' : 'Nothing has been sent. Review the summary, then send it.'; $('#pin-field').hidden = true; $('#sign-warn').hidden = true; $('#sign-btn').disabled = true;
     // what is about to go, said again beside the button that sends it; a failed try stays written here until the next one
     const bHtml = (renderSign.failed ? `<div class="warn" role="alert" style="margin-bottom:10px"><b>Not sent.</b> ${esc(renderSign.failed)}<div style="margin-top:4px">The signed transaction is kept. Sending it again is safe: the same transaction cannot pay twice.</div></div>` : '') + paysHtml + `<div class="muted" style="margin-top:8px">Broadcast to ${esc(netName())} through the Electrum server. Once it is sent it cannot be taken back.</div>`;
     if ($('#broadcast-text')._html !== bHtml) { $('#broadcast-text')._html = bHtml; $('#broadcast-text').innerHTML = bHtml; }
@@ -4285,6 +4317,7 @@ async function renderSign() {
   $('#sign-choose').hidden = st.ready || st.keys.filter(k => !full(k)).length < 2;
   const q = (n) => `‘${n}’`, list = (ks) => ks.map(k => q(k.name)).join(ks.length === 2 ? ' or ' : ', ');
   $('#gsteps').hidden = false; $('#act-row').hidden = false; $('#sign-waiting').hidden = true; $('#sign-cancel').hidden = false; $('#dev-sign-row').hidden = true;
+  signCheck(null);
   if (!$('#dev-cer').hidden) { $('#dev-cer').hidden = true; stopDevQr(); devCer.sig = ''; }
   let openDev = vault.ext ? st.keys.filter(k => !full(k) && k.pubkey.startsWith('[')) : [];
   const chosen = st.keys.find(k => k.pubkey === renderSign.chosen && !full(k));
@@ -4310,7 +4343,7 @@ async function renderSign() {
     $('#sign-warn').hidden = true;
     renderSign.devFormat = d.id === 'coldcard-q' ? 'bbqr' : 'ur';
     if (qr) { devCeremony(st, k); return; }   // a device that reads codes: the guided ceremony
-    $('#act-row').hidden = true; $('#gsteps').hidden = true; $('#dev-cer').hidden = true; $('#dev-sign-row').hidden = false;
+    $('#act-row').hidden = true; $('#gsteps').hidden = true; $('#dev-cer').hidden = true; $('#dev-sign-row').hidden = false; signCheck(staged ? null : 'screen');
     $('#dev-sign-show').hidden = true; $('#dev-sign-scan').hidden = true; $('#dev-sign-save').classList.toggle('primary', true);
     const g = $('#guide'), sig = 'dev:' + d.id; g.hidden = false; if (g._sig !== sig) { g._sig = sig; g.innerHTML = `<div class="devguide">${d.svg}</div>`; }
     renderSign.focusedFor = null; return;
@@ -4330,6 +4363,7 @@ async function renderSign() {
   $('#sign-text').textContent = `${modelName(c.form, c.nfc)} · serial ${serialText(c.serial, c.form)}. ` + (card ? 'Press Enter: the card signs on its own, there is nothing to touch.' : isToken2(c.form) ? 'Press Enter, then press the button on the key when its light flashes.' : isNitro(c.form) ? 'Press Enter, then press the key when its light flashes.' : 'Press Enter, then touch the key when its light flashes.')
     + (c.pinpad ? ' Or type it on the reader\u2019s own keypad instead.' : '');
   // a Token2 has no one-time-code keyboard: the warning about touching early is a Yubico one
+  signCheck(staged ? null : 'none');
   $('#pin-field').hidden = false; $('#sign-warn').hidden = isToken2(c.form) || isCano(c.form); $('#sign-btn').disabled = false; $('#sign-pinpad').hidden = !c.pinpad;
   paintGuide('pin', c.form || 3);
   // hands stay on the keyboard: the PIN field takes focus once when a key that can sign appears, and Enter signs

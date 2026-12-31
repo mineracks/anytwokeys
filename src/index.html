@@ -341,7 +341,7 @@
           <div class="fromchip" id="send-from" hidden><span id="send-from-text"></span><button class="linkish" type="button" id="send-from-change">Change selected coins</button></div>
           <div class="field"><div class="label">To</div><div class="row" style="gap:8px;flex-wrap:nowrap"><input id="send-to" class="mono" placeholder="bc1q… or tb1q…" spellcheck="false" style="flex-grow:1"><button class="btn icon" id="book-to" title="Address book" aria-expanded="false" aria-controls="book"><svg width="18" height="18"><use href="#i-book"/></svg></button><button class="btn icon" id="paste-to" title="Paste address"><svg width="18" height="18"><use href="#i-paste"/></svg></button><button class="btn icon" id="scan-to" title="Scan a QR code"><svg width="18" height="18"><use href="#i-camera"/></svg></button></div><div class="to-who" id="to-who" hidden></div><div class="book" id="book" hidden></div></div>
           <div class="grid2">
-            <div class="field"><div class="label">Amount, sats</div><input id="send-amount" inputmode="numeric" placeholder="5000"><label class="muted" style="display:flex;gap:8px;align-items:center;font-size:13px"><input type="checkbox" id="send-all" style="width:auto;min-height:0"> send everything</label></div>
+            <div class="field"><div class="row" style="justify-content:space-between;align-items:center;gap:8px"><label class="label" for="send-amount" style="margin:0">Amount</label><select id="send-unit" class="list-ctl-sel" aria-label="Unit of the amount" style="min-height:30px;padding:3px 8px;font-size:13px"><option value="sats">sats</option><option value="btc">BTC</option></select></div><input id="send-amount" inputmode="decimal" placeholder="5000"><div class="muted" id="send-amount-eq" style="font-size:13px" hidden></div><label class="muted" style="display:flex;gap:8px;align-items:center;font-size:13px"><input type="checkbox" id="send-all" style="width:auto;min-height:0"> send everything</label></div>
             <div class="field"><div class="label">Vault holds</div><div id="send-have" style="padding:11px 0;font-variant-numeric:tabular-nums">—</div></div>
           </div>
           <div class="card" id="ext-send" hidden><div class="label">How this vault signs</div><div style="font-size:14px" id="ext-send-text"></div></div>
@@ -380,7 +380,7 @@
               <div class="cer-head">
                 <div class="cer-count"><b id="cer-have">0</b> of <span id="cer-need">2</span> <span id="cer-word">signatures</span></div>
                 <div id="sign-progress" class="cer-line"></div>
-                <div id="sign-summary" class="muted cer-pays"></div>
+                <div id="sign-summary" class="muted cer-pays"></div><div id="sign-check" role="note" hidden style="font-size:13.5px;margin-top:6px;padding:8px 10px;border-left:3px solid var(--gold);background:var(--gold-soft);border-radius:0 6px 6px 0"></div>
               </div>
             </div>
             <div class="cer-keys" id="cer-keys"></div>
