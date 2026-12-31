@@ -186,7 +186,7 @@ function show(name) {
   const inVault = vault && !APP_LEVEL.has(name);
   paintVtabs(name);
   $$('#vault-tabs .nav').forEach(n => n.classList.toggle('on', !!inVault && n.dataset.vault === vault.name));
-  $('#title').textContent = { overview: 'All vaults', home: vault ? vault.name : 'Vault', activity: 'Activity', send: 'Send', receive: 'Receive', coins: 'Coins', addresses: 'Addresses', vault: 'Vault settings', backup: 'Backup', keys: 'Keys', settings: 'App settings', places: 'Places', security: 'Security', accounting: 'Accounting', add: 'Add a holding', allact: 'Activity', recovery: 'Recovery', contacts: 'Saved addresses', entities: 'Owners', allkeys: 'Keys', setup: 'New vault · enrol keys', restore: addGo.title || 'Restore a vault', sign: 'Sign', messages: 'Messages' }[name] || '';
+  $('#title').textContent = { overview: 'All vaults', home: vault ? vault.name : 'Vault', activity: 'Activity', send: 'Send', receive: 'Receive', coins: 'Coins', addresses: 'Addresses', vault: 'Vault settings', backup: 'Backup', keys: 'Keys', settings: 'App settings', places: 'Places', security: 'Security', accounting: 'Accounting', add: 'Add a holding', allact: 'Activity', recovery: 'Recovery', contacts: 'Saved addresses', entities: 'Owners', allkeys: 'Keys', setup: 'A new vault', restore: addGo.title || 'Restore a vault', sign: 'Sign', messages: 'Messages' }[name] || '';
   $('#title-edit').hidden = !(name === 'home' && vault); $('#title-input').hidden = true; $('#title').hidden = false;
   if (name === 'own') $('#title').textContent = ownState.kind === 'split' ? 'Split coin' : 'Combine coins';
   if (name === 'entity') $('#title').textContent = (entityOf(entPage) || {}).name || 'Owner';
@@ -7032,7 +7032,7 @@ $('#drill-every').onchange = async () => { try { store = await invoke('drill_eve
 // ---------- Settings in sections: the cards are the ones that were always here, shown a section at a time ----------
 // Each card is filed by its heading. "Find a setting" looks through every card's words, whatever section it is in.
 const SET_SECS = [['conn', 'Connections', ['What this app talks to', 'Working offline', 'Network', 'Servers', 'Your own servers', 'Public records', 'Addresses']],
-  ['profile', 'Profile and sync', ['This profile', 'Sync', 'Copies kept on this device']], ['lock', 'Lock and privacy', ['Lock', 'Places']],
+  ['profile', 'Profile and sync', ['This profile', 'Sync', 'Copies kept on this device']], ['lock', 'Lock and privacy', ['Lock', 'Where payments were made']],
   ['acct', 'Accounting', ['Which coins a payment is taken to be', 'Currency']], ['show', 'Display and alerts', ['Appearance', 'What the sidebar shows', 'Notifications']],
   ['tools', 'Recovery and tools', ['Proving a vault can be recovered', 'Engrave anything']], ['about', 'About', ['About']]];
 // The copies of this profile's file kept on this device. Each says what it holds that is not here now, and that
@@ -7072,6 +7072,9 @@ function paintSetSections() {
   for (const [id, label] of live) { const b = document.createElement('button'); b.type = 'button'; b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', !q && id === cur ? 'true' : 'false'); b.dataset.sec = id; const st = setSecState(id); b.innerHTML = `${esc(label)}${st[1] ? '<span class="sec-mark" aria-hidden="true"></span>' : ''}<small>${esc(st[0])}</small>`; if (st[1]) b.setAttribute('aria-label', `${label}: needs you. ${st[0]}`); b.onclick = () => { $('#set-find').value = ''; paintSetSections.cur = id; paintSetSections(); }; box.appendChild(b); }
   let shown = 0;
   for (const c of cards) { const on = q ? c.textContent.toLowerCase().includes(q) : c.dataset.sec === cur; c.classList.toggle('sec-off', !on); if (on && !c.hidden) shown++; }
+  // a column with nothing to show gives its room to the other, so a section never opens half empty
+  for (const col of $('#set-grid').children) { if (col.classList.contains('card')) continue; const any = [...col.querySelectorAll('.card')].some(c => !c.parentElement.closest('.card') && !c.hidden && !c.classList.contains('sec-off')); col.style.display = any ? '' : 'none'; col.style.gridColumn = ''; }
+  { const cols = [...$('#set-grid').children].filter(c => c.style.display !== 'none'); if (cols.length === 1) cols[0].style.gridColumn = '1 / -1'; }
   $('#set-none').hidden = !q || shown > 0; $('#set-none').textContent = `No setting mentions \u201c${q}\u201d.`;
 }
 $('#set-find').addEventListener('input', paintSetSections);
