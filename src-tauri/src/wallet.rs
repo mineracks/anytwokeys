@@ -1794,5 +1794,22 @@ mod ext_tests {
         let v = vault_of(&std::env::var("EXT_DESC").expect("EXT_DESC"));
         for (name, base) in [("recv", 0u32), ("chg", CHANGE)] { for i in 0..5 { println!("{name} {i} {}", address_at(&v, base | i).unwrap()); } }
     }
+
+    #[test]
+    fn a_found_silent_payment_output_is_watched_as_the_taproot_address_of_its_key() {
+        // the key is BIP 350's own example program, so the address is the BIP's, not one worked out here
+        let found = |key: &str, vout: u32| serde_json::json!({ "key": key, "height": 800_000, "txid": "ab".repeat(32), "vout": vout, "value": 5000 });
+        let v: Vault = serde_json::from_value(serde_json::json!({ "name": "w", "network": "mainnet", "threshold": 1, "keys": [], "descriptor": "", "address": "", "created": 1,
+            "watch": { "key": "xpub6CatWdiZiodmUeTDp8LT5or8nmbKNcuyvz7WyksVFkKB4RHwCD3XyuvPEbvqAQY3rAPshWcMLoP2fMFMKHPJ4ZeZXYVUhLv1VMrjPC7PW6V", "kinds": ["wpkh"],
+                "sp": { "spend": "02".to_string() + &"11".repeat(32), "scan_pub": "02".to_string() + &"22".repeat(32), "from": 800_000, "scanned": 800_100,
+                    "found": [found("79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798", 0), found("zz", 1)] } } })).unwrap();
+        assert_eq!(address_at(&v, SP_SCHEME).unwrap(), "bc1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqzk5jj0");
+        // the key is used as it stands: no second tweak, or the script would be one nobody can spend and nothing would ever show
+        assert_eq!(hex::encode(script_at(&v, SP_SCHEME).unwrap().as_bytes()), "512079be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798");
+        assert!(script_at(&v, SP_SCHEME | 1).is_err(), "a damaged key is an error, not a wrong address");
+        assert!(script_at(&v, SP_SCHEME | 2).is_err(), "an output that was never found has no script");
+        // the wallet's ordinary addresses are untouched by it
+        assert!(address_at(&v, 0).unwrap().starts_with("bc1q"));
+    }
 }
 

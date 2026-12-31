@@ -417,4 +417,133 @@ mod tests {
         assert!(input_key(&spk, &[], &[vec![1, 2, 3], other]).is_some());
         assert!(input_key(&spk, &[], &[vec![1, 2, 3]]).is_some());   // key path: the output key counts
     }
+
+    // ---- the whole scan, against a stand-in oracle on this machine ----
+    /// A tiny HTTP server speaking the two calls the scan makes. `chain`: height → (compute-index JSON, utxos JSON).
+    /// A height in `broken` answers 500. Returns its base URL and a count of requests served.
+    fn stand_in_oracle(chain: std::collections::HashMap<u32, (String, String)>, broken: Vec<u32>) -> (String, std::sync::Arc<AtomicU32>) {
+        use std::io::{Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", l.local_addr().unwrap());
+        let served = std::sync::Arc::new(AtomicU32::new(0));
+        let n = served.clone();
+        std::thread::spawn(move || for c in l.incoming() {
+            let Ok(mut c) = c else { continue };
+            let mut buf = [0u8; 2048]; let got = c.read(&mut buf).unwrap_or(0);
+            let req = String::from_utf8_lossy(&buf[..got]).to_string();
+            let path = req.split_whitespace().nth(1).unwrap_or("").trim_start_matches('/').to_string();
+            let (kind, h) = path.split_once('/').map(|(k, h)| (k.to_string(), h.parse::<u32>().unwrap_or(0))).unwrap_or((path.clone(), 0));
+            n.fetch_add(1, Ordering::SeqCst);
+            let (status, body) = if broken.contains(&h) { ("500 Internal Server Error", "{}".to_string()) } else {
+                let e = chain.get(&h);
+                ("200 OK", match kind.as_str() { "compute-index" => e.map(|x| x.0.clone()).unwrap_or_else(|| r#"{"index":[]}"#.into()), "utxos" => e.map(|x| x.1.clone()).unwrap_or_else(|| r#"{"index":[]}"#.into()), "info" => r#"{"network":"mainnet","height":300}"#.into(), _ => "{}".into() })
+            };
+            let _ = c.write_all(format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes());
+        });
+        (base, served)
+    }
+    /// One transaction paying this wallet `n` outputs (and, with `m`, one more to its label m), as the oracle
+    /// would serve it: the tweak point, 8-byte prefixes of every output, and the full outputs with their values.
+    fn paying_tx(scan: &ScanKey, spend_pub: &PublicKey, seed: u8, n: u32, m: Option<u32>, txid: &str) -> (serde_json::Value, Vec<serde_json::Value>, Vec<String>) {
+        let secp = Secp256k1::new();
+        let tweak = SecretKey::from_slice(&[seed; 32]).unwrap().public_key(&secp);
+        let shared = point_of(&scan.0, &tweak).unwrap();
+        let mut keys: Vec<[u8; 32]> = (0..n).map(|k| spend_pub.add_exp_tweak(&secp, &t_k(&shared, k).unwrap()).unwrap().x_only_public_key().0.serialize()).collect();
+        if let Some(m) = m { let b = spend_pub.add_exp_tweak(&secp, &label(scan, m).unwrap()).unwrap(); keys.push(b.add_exp_tweak(&secp, &t_k(&shared, n).unwrap()).unwrap().x_only_public_key().0.serialize()); }
+        let decoy = [seed ^ 0x55; 32];
+        let mut prefixes: Vec<String> = keys.iter().map(|k| hex::encode(&k[..8])).collect(); prefixes.insert(0, hex::encode(&decoy[..8]));
+        let utxos = keys.iter().enumerate().map(|(i, k)| serde_json::json!({ "txid": txid, "vout": i as u32 + 1, "amount": 10_000 * (i as u64 + 1), "pubkey": hex::encode(k) })).collect();
+        (serde_json::json!({ "txid": txid, "tweak": hex::encode(tweak.serialize()), "outputs": prefixes }), utxos, keys.iter().map(hex::encode).collect())
+    }
+
+    #[test]
+    fn a_scan_finds_every_payment_across_chunks_and_carries_on_after_a_failure() {
+        let secp = Secp256k1::new();
+        let scan = ScanKey(SecretKey::from_slice(&[7u8; 32]).unwrap());
+        let spend_pub = SecretKey::from_slice(&[9u8; 32]).unwrap().public_key(&secp);
+        let other = ScanKey(SecretKey::from_slice(&[8u8; 32]).unwrap());
+        let labels = vec![(0u32, label(&scan, 0).unwrap()), (1u32, label(&scan, 1).unwrap())];
+        // heights chosen at the edges: the first block, the last of the first chunk (100+95), the first of the next,
+        // and the very last block asked for
+        let txid = |c: char| c.to_string().repeat(64);
+        let (a, au, ak) = paying_tx(&scan, &spend_pub, 11, 1, None, &txid('a'));          // one plain output
+        let (b, bu, bk) = paying_tx(&scan, &spend_pub, 12, 2, None, &txid('b'));          // two outputs in one transaction
+        let (c, cu, ck) = paying_tx(&scan, &spend_pub, 13, 0, Some(1), &txid('c'));       // one output, to label 1
+        let (d, du, dk) = paying_tx(&scan, &spend_pub, 14, 1, None, &txid('d'));
+        let (x, xu, _) = paying_tx(&other, &spend_pub, 15, 1, None, &txid('e'));          // someone else's payment
+        let (g, _gu, gk) = paying_tx(&scan, &spend_pub, 16, 1, None, &txid('f'));         // ours, but already spent: not among the block's unspent outputs
+        let page = |v: Vec<serde_json::Value>| serde_json::json!({ "index": v }).to_string();
+        let mut chain = std::collections::HashMap::new();
+        chain.insert(100, (page(vec![x.clone(), a]), page([xu.clone(), au].concat())));
+        chain.insert(195, (page(vec![b]), page(bu)));
+        chain.insert(196, (page(vec![c, x]), page([cu, xu].concat())));
+        chain.insert(250, (page(vec![g]), page(vec![])));
+        chain.insert(300, (page(vec![d]), page(du)));
+        let (base, served) = stand_in_oracle(chain.clone(), vec![]);
+        let oracle = Oracle { base };
+        assert_eq!(oracle.info().unwrap(), ("mainnet".to_string(), 300));
+        let kept: Mutex<Vec<(u32, usize)>> = Mutex::new(Vec::new());
+        let r = discover(&oracle, &scan, &spend_pub, 100, 300, &labels, "test", &|reached, found| kept.lock().unwrap().push((reached, found.len())));
+        assert_eq!(r.error, None); assert_eq!(r.reached, 300);
+        let got: Vec<(u32, String, u32, u64, Option<u32>)> = r.found.iter().map(|f| (f.height, f.key.clone(), f.vout, f.value, f.label)).collect();
+        assert_eq!(got, vec![
+            (100, ak[0].clone(), 1, 10_000, None),
+            (195, bk[0].clone(), 1, 10_000, None), (195, bk[1].clone(), 2, 20_000, None),
+            (196, ck[0].clone(), 1, 10_000, Some(1)),
+            (300, dk[0].clone(), 1, 10_000, None),
+        ], "every payment to this wallet, none of anyone else's, and not the one already spent");
+        assert!(!r.found.iter().any(|f| f.key == gk[0]));
+        // told as it goes, chunk by chunk, so a scan that is killed carries on from the last chunk it finished
+        assert_eq!(*kept.lock().unwrap(), vec![(195, 3), (291, 1), (300, 1)]);
+        assert!(served.load(Ordering::SeqCst) >= 201 + 4, "every block was asked for, and the outputs of the blocks with a hit");
+        // another wallet's keys find only its own
+        let r2 = discover(&oracle, &other, &spend_pub, 100, 300, &[], "test", &|_, _| {});
+        assert_eq!(r2.found.iter().map(|f| f.height).collect::<Vec<_>>(), vec![100, 196]);
+        // a block the oracle cannot serve: the chunks before it count, that chunk does not, and the error names the block
+        let (base, _) = stand_in_oracle(chain, vec![250]);
+        let oracle = Oracle { base };
+        let r3 = discover(&oracle, &scan, &spend_pub, 100, 300, &labels, "test", &|_, _| {});
+        assert_eq!(r3.reached, 195, "only whole chunks are counted as read");
+        assert_eq!(r3.found.len(), 3);
+        assert!(r3.error.as_deref().unwrap_or("").contains("block 250") && r3.error.as_deref().unwrap_or("").contains("HTTP 500"), "{:?}", r3.error);
+        // carrying on from where it stopped, against a working oracle, finds the rest and nothing twice
+        let r4 = discover(&Oracle { base: stand_in_oracle(std::collections::HashMap::from([(196u32, (page(vec![]), page(vec![])))]), vec![]).0 }, &scan, &spend_pub, r3.reached + 1, 300, &labels, "test", &|_, _| {});
+        assert_eq!((r4.reached, r4.found.len(), r4.error), (300, 0, None));
+        // nothing to read is not an error
+        let r5 = discover(&oracle, &scan, &spend_pub, 301, 300, &labels, "test", &|_, _| {});
+        assert_eq!((r5.reached, r5.found.len(), r5.error), (300, 0, None));
+    }
+
+    #[test]
+    fn a_scan_key_survives_its_bytes_and_a_zero_key_is_refused() {
+        let k = ScanKey(SecretKey::from_slice(&[5u8; 32]).unwrap());
+        assert_eq!(k.public(), ScanKey::from_bytes(&k.bytes()[..]).unwrap().public());
+        assert!(ScanKey::from_bytes(&[0u8; 32]).is_err());
+        assert_eq!(id_of("02aa").len(), 16);
+    }
+
+    /// The real oracle, read with a made-up key over its newest blocks: `A2K_LIVE=1 cargo test live_oracle -- --ignored --nocapture`.
+    /// Nothing of anyone's is sent: every client fetches whole blocks. It proves the answers still parse and the scan runs.
+    #[test]
+    #[ignore]
+    fn live_oracle_serves_what_the_scan_reads() {
+        let oracle = Oracle { base: std::env::var("A2K_SP_ORACLE").unwrap_or_else(|_| "https://sp.mineracks.com".into()) };
+        let (net, height) = oracle.info().unwrap();
+        println!("oracle: {net} at {height}");
+        assert!(height > 800_000);
+        let secp = Secp256k1::new();
+        let scan = ScanKey(SecretKey::from_slice(&[7u8; 32]).unwrap());
+        let spend_pub = SecretKey::from_slice(&[9u8; 32]).unwrap().public_key(&secp);
+        let page: Page<Indexed> = oracle.get(&format!("compute-index/{height}")).unwrap();
+        println!("block {height}: {} taproot-paying transactions, first has {} output prefixes", page.index.len(), page.index.first().map(|t| t.outputs.len()).unwrap_or(0));
+        assert!(page.index.iter().all(|t| t.txid.len() == 64 && hex::decode(&t.tweak).map(|b| PublicKey::from_slice(&b).is_ok()).unwrap_or(false)), "every tweak is a point");
+        assert!(page.index.iter().flat_map(|t| t.outputs.iter()).all(|o| o.len() == 16), "outputs are 8-byte prefixes");
+        let utxos: Page<Utxo> = oracle.get(&format!("utxos/{height}")).unwrap();
+        println!("block {height}: {} unspent taproot outputs", utxos.index.len());
+        assert!(utxos.index.iter().all(|u| u.pubkey.len() == 64 && u.txid.len() == 64));
+        let t0 = std::time::Instant::now();
+        let r = discover(&oracle, &scan, &spend_pub, height - 11, height, &[], "live", &|_, _| {});
+        println!("12 blocks read in {:?}: reached {}, found {}, error {:?}", t0.elapsed(), r.reached, r.found.len(), r.error);
+        assert_eq!((r.reached, r.found.len(), r.error), (height, 0, None));
+    }
 }

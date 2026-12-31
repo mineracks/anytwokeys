@@ -271,9 +271,10 @@
           </div>
           <div class="card" id="vs-sp-card" hidden><div class="label">Silent payments</div>
             <div id="vs-sp-on" class="stack" hidden>
+              <div id="vs-sp-state" role="status" aria-live="polite" style="font-size:13.5px" hidden></div>
               <dl class="tx-dl" id="vs-sp-facts"></dl>
               <div class="muted" style="font-size:13px">Payments to the wallet's <span class="mono">sp1…</span> address are taproot outputs no exported key can see: the sender derives each from their own inputs. The scan key finds them — it can read every payment ever made to this wallet and cannot spend one — and it stays sealed on this computer. Each block is read once; a refresh reads the new ones.</div>
-              <div class="row" style="gap:10px;align-items:flex-end;flex-wrap:wrap"><label>Read again from<input type="date" id="vs-sp-from"></label><button class="btn small" id="vs-sp-rescan">Read again</button><button class="btn small" id="vs-sp-forget">Stop watching silent payments</button></div>
+              <div class="row" style="gap:10px;align-items:flex-end;flex-wrap:wrap"><label class="cap" for="vs-sp-from" style="display:flex;flex-direction:column;gap:6px">Read again from<input type="date" id="vs-sp-from" style="max-width:190px"></label><button class="btn small" id="vs-sp-rescan">Read again from that day</button><button class="btn small" id="vs-sp-now">Read the new blocks now</button><button class="btn small" id="vs-sp-forget">Stop watching silent payments</button></div>
               <div class="muted" id="vs-sp-note" aria-live="polite"></div>
             </div>
             <div id="vs-sp-off" class="stack seed-root" hidden>

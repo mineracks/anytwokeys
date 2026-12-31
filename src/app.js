@@ -3379,7 +3379,11 @@ async function drawAddress(chosen) {
   }
   $('#copy-addr').disabled = false;
   let addr = chosen ? chosen.address : (vault._receive || vault.address);
-  if (mode === 'sp') { try { addr = await invoke('sp_address', { name: me }); } catch (e) { addr = ''; fail(e); } }
+  if (mode === 'sp') { try { addr = await invoke('sp_address', { name: me }); } catch (e) {
+    if (!vault || vault.name !== me) return;   // no address is better than a wrong or stale one
+    $('#addr-text').textContent = ''; $('#addr-qr').innerHTML = ''; $('#copy-addr').disabled = true;
+    $('#addr-note').innerHTML = `<b style="font-family:var(--display);font-weight:600">The silent payment address could not be worked out.</b> ${esc(String(e))} <button type="button" class="linkish" id="recv-retry">Try again</button>`;
+    $('#recv-retry').onclick = () => drawAddress(); return; } }
   else if (mode && mode !== vault.watch.kinds[0]) { try { addr = await invoke('vault_address_kind', { name: me, kind: mode }); } catch (e) { fail(e); } }
   if (!vault || vault.name !== me) return;
   $('#addr-text').textContent = addr; paintRecvQr();
@@ -6956,7 +6960,8 @@ function renderSpCard() {
       ['Read', behind ? `not yet — starts at block ${sats(sp.from)} on the next refresh` : `blocks ${sats(sp.from)} to ${sats(sp.scanned)}`],
       ['Found', n ? `${sats(n)} silent payment output${n === 1 ? '' : 's'}` : 'none yet'],
     ].concat(sp.found.map((f, i) => [`#${i}`, `<a href="#" class="mono" data-go-tx="${esc(f.txid)}" style="font-size:12px">${esc(f.txid.slice(0, 12))}\u2026:${f.vout}</a> \u00b7 ${sats(f.value)} sats \u00b7 block ${sats(f.height)}${f.label === 0 ? ' \u00b7 change' : ''}`])).map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');
-    const me = vault.name; invoke('sp_address', { name: me }).then(a => { const el = $('#vs-sp-addr'); if (el && vault && vault.name === me) el.textContent = a; }).catch(() => {});
+    const me = vault.name; invoke('sp_address', { name: me }).then(a => { const el = $('#vs-sp-addr'); if (el && vault && vault.name === me) el.textContent = a; }).catch((e) => { const el = $('#vs-sp-addr'); if (el && vault && vault.name === me) el.textContent = 'could not be worked out: ' + e; });
+    paintSpState();
   } else {
     $('#vs-sp-oracle').textContent = (store.settings.sp_oracle || '').replace(/^https:\/\//, '') || 'no oracle set in App settings';
     const root = $('#vs-sp-off');
@@ -6981,14 +6986,43 @@ $('#vs-sp-watch').onclick = async () => {
 };
 $('#vs-sp-rescan').onclick = async () => {
   if (!vault) return; const from = $('#vs-sp-from').value; if (!from) return toast('Pick the day to read again from');
-  try { const v = await invoke('sp_rescan', { name: vault.name, from }); store = await invoke('store_get'); vault = store.vaults.find(x => x.name === v.name) || v; renderVaultSettings(); toast('Reading again from that day on the next refresh'); } catch (e) { fail(e); }
+  try { const v = await invoke('sp_rescan', { name: vault.name, from }); store = await invoke('store_get'); vault = store.vaults.find(x => x.name === v.name) || v; delete spScan[vault.name]; renderVaultSettings(); $('#vs-sp-note').textContent = 'Reading again from that day. What was already found stays found.'; spReadNow(); } catch (e) { $('#vs-sp-note').textContent = `Not started: ${e}`; }
 };
+// The scan as it stands for each vault: reading (how far), stopped (why, in words), or nothing said yet. A stopped
+// scan stays written on the card until the next one starts; nothing found so far is lost by it.
+const spScan = {};
+function spErrWords(raw) {
+  const low = String(raw).toLowerCase();
+  return /offline/.test(low) ? ['This app is working offline, so no blocks were read', 'Go back online from the light at the bottom of the sidebar, then read again.']
+    : /cancel/.test(low) ? ['The read was stopped part-way', 'Everything read so far is kept. Read again to carry on from there.']
+    : /could not be reached|timed out|connection failed/.test(low) ? ['The silent payments oracle could not be reached', 'Everything read so far is kept, and the rest of the vault is unaffected. Read again when it is reachable.']
+    : /http \d+|could not be read/.test(low) ? ['The silent payments oracle answered with an error', 'Everything read so far is kept. Read again later; if it keeps happening, the oracle named in App settings is at fault.']
+    : /indexes .* not this vault/.test(low) ? ['The oracle in App settings is for a different network than this vault', 'Nothing was read. Set the oracle for this network in App settings.']
+    : ['The read stopped', 'Everything read so far is kept. Read again to carry on.'];
+}
+function paintSpState() {
+  const box = $('#vs-sp-state'); if (!box || !vault) return; const st = spScan[vault.name];
+  box.hidden = !st; if (!st) return;
+  if (st.error) { const [head, next] = spErrWords(st.error); box.className = 'warn'; box.innerHTML = `<b>${esc(head)}.</b> ${esc(next)}<details class="why" style="margin-top:4px"><summary>What was reported</summary><span style="font-size:12.5px;word-break:break-word">${esc(st.error)}</span></details>`; return; }
+  const done = st.at - st.from + 1, total = st.to - st.from + 1;
+  box.className = st.at >= st.to ? 'ok' : 'muted';
+  box.textContent = st.at >= st.to ? `Read up to block ${sats(st.to)} just now${st.found ? `: ${sats(st.found)} found in this read` : ': nothing new'}.` : `Reading now: ${sats(done)} of ${sats(total)} blocks${st.found ? `, ${sats(st.found)} found so far` : ''}.`;
+}
+async function spReadNow() {
+  if (!vault) return; const me = vault.name, b = $('#vs-sp-now'); b.disabled = true;
+  try { await invoke('vault_sync', { name: me }); store = await invoke('store_get'); if (vault && vault.name === me) { vault = store.vaults.find(x => x.name === me) || vault; vault._coins = undefined; if ($('#s-vault').classList.contains('on')) renderSpCard(); } }
+  catch (e) { spScan[me] = { error: String(e) }; paintSpState(); }
+  b.disabled = false;
+}
+$('#vs-sp-now').onclick = spReadNow;
 askTwice($('#vs-sp-forget'), 'Stop watching this wallet’s silent payments? Its scan key is deleted from this computer; the words would be needed to start again. What was found stays in the vault’s history.', 'Yes, stop', async () => {
   try { const v = await invoke('sp_forget', { name: vault.name }); store = await invoke('store_get'); vault = store.vaults.find(x => x.name === v.name) || v; renderVaultSettings(); vault._coins = undefined; toast('No longer watching silent payments'); } catch (e) { fail(e); }
 });
 window.__TAURI__.event.listen('sp-scan', (ev) => {
   const p = ev.payload || {}; if (!vault || p.vault !== vault.name) return;
-  if (p.error) { toast('Silent payments: ' + p.error, 8000); return; }
+  spScan[p.vault] = p.error ? { error: p.error } : { at: p.at, from: p.from, to: p.to, found: p.found || 0 };
+  if ($('#s-vault').classList.contains('on')) paintSpState();
+  if (p.error) { if (!$('#s-vault').classList.contains('on')) toast('Silent payments: ' + spErrWords(p.error)[0] + '. Open Vault settings for more.', 8000); return; }
   const bar = $('#scanbar'); if (bar) bar.hidden = false;
   const done = p.at - p.from + 1, total = p.to - p.from + 1;
   $('#balance-sub').textContent = `reading blocks for silent payments — ${sats(done)} of ${sats(total)}${p.found ? ', ' + sats(p.found) + ' found' : ''}`;
