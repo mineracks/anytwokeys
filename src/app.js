@@ -159,6 +159,8 @@ function show(name) {
   { const now = whereNow(name);
     if (show.last && !sameWhere(show.last, now)) { if (!show.back) { trail.push(show.last); if (trail.length > 60) trail.shift(); } problemsAge(); }
     show.last = now; $('#back').hidden = !trail.length; }
+  if (show.keyWas && !show.keyHold) { const was = show.keyWas; show.keyWas = null;
+    if (APP_LEVEL.has(name) && was.name) vault = store.vaults.find(v => v.name === was.name) || vault; }
   if (name !== 'sign') { renderSign.sent = null; renderSign.failed = ''; }
   if (name !== 'restore' && $('#s-restore').classList.contains('on')) { seedClear(); if (sparkSelected || sparkBusy) sparkCancel().catch(() => {}); }
   // Restore entered from anywhere else starts clean: what the last restore read is not the next one's problem
@@ -187,8 +189,8 @@ function show(name) {
   $('#title').textContent = { overview: 'All vaults', home: vault ? vault.name : 'Vault', activity: 'Activity', send: 'Send', receive: 'Receive', coins: 'Coins', addresses: 'Addresses', vault: 'Vault settings', backup: 'Backup', keys: 'Keys', settings: 'App settings', places: 'Places', security: 'Security', accounting: 'Accounting', add: 'Add a holding', allact: 'Activity', recovery: 'Recovery', entities: 'Owners', allkeys: 'Keys', setup: 'New vault · enrol keys', restore: addGo.title || 'Restore a vault', sign: 'Sign', messages: 'Messages' }[name] || '';
   $('#title-edit').hidden = !(name === 'home' && vault); $('#title-input').hidden = true; $('#title').hidden = false;
   if (name === 'own') $('#title').textContent = ownState.kind === 'split' ? 'Split coin' : 'Combine coins';
-  if (name === 'entity') $('#title').textContent = (entityOf(entPage) || {}).name || 'Entity';
-  if (name === 'place') $('#title').textContent = ((store.places || []).find(p => p.id === placePage) || {}).name || 'Location';
+  if (name === 'entity') $('#title').textContent = (entityOf(entPage) || {}).name || 'Owner';
+  if (name === 'place') $('#title').textContent = ((store.places || []).find(p => p.id === placePage) || {}).name || 'Place';
   paintCrumbs(name); paintStaged(name);
   $('#side-vault').textContent = vault ? vault.name : 'No vault yet'; $('#side-vault').title = vault ? `These screens are about “${vault.name}”` : '';
   if (checkNode.net !== (vault ? vault.network : store.settings.network)) checkNode();
@@ -1545,7 +1547,14 @@ const ACT_CTL = [
   { key: 'sort', label: 'Order', def: 'new', as: 'select', options: [['new', 'Newest first'], ['old', 'Oldest first'], ['big', 'Largest first'], ['small', 'Smallest first']] },
   { key: 'group', label: 'Group', def: 'none', as: 'select', options: [['none', 'Not grouped'], ['month', 'By month'], ['year', 'By year'], ['kind', 'By kind']] },
 ];
-const actNeedsFacts = () => listPref('act', 'show', 'all') !== 'all' || listPref('act', 'sort', 'new') !== 'new' || listPref('act', 'group', 'none') !== 'none';
+// the financial years this vault has dated payments in (1 July to 30 June when the currency is AUD), newest first
+function actYears() {
+  const au = fiatCcy() === 'AUD', rows = (vault && txFacts[vault.name]?.rows) || {}, ys = new Set();
+  for (const r of Object.values(rows)) if (r && r.time) { const d = new Date(r.time * 1000), y = d.getFullYear(); ys.add(au ? (d.getMonth() >= 6 ? y + 1 : y) : y); }
+  return [...ys].sort((a, b) => b - a).map(y => au ? [String(y), `${y - 1}\u2013${String(y).slice(2)}`, Date.UTC(y - 1, 6, 1) / 1000 - 10 * 3600, Date.UTC(y, 6, 1) / 1000 - 10 * 3600 - 1] : [String(y), String(y), Date.UTC(y, 0, 1) / 1000, Date.UTC(y + 1, 0, 1) / 1000 - 1]);
+}
+const actYear = () => { const y = listPref('act', 'year', 'all'); return y === 'all' ? null : actYears().find(x => x[0] === y) || null; };
+const actNeedsFacts = () => !!actYear() || listPref('act', 'show', 'all') !== 'all' || listPref('act', 'sort', 'new') !== 'new' || listPref('act', 'group', 'none') !== 'none';
 // what kind of row this is, in the words its Status column uses
 function actKind(h, f) {
   if (vault?.node) { const e = nodeRow(h.txid); return e ? `${nodeLayer(e, true)} \u00b7 ${e.kind}` : 'From the node'; }
@@ -1562,7 +1571,8 @@ function actKind(h, f) {
 function actView(all, q) {
   const f = txFacts[vault.name] || {}, rows = f.rows || {}, xf = f.transfers || {};
   const show = listPref('act', 'show', 'all'), sort = listPref('act', 'sort', 'new'), group = listPref('act', 'group', 'none');
-  const xs = all.map((h, i) => ({ h, i, r: rows[h.txid] })).filter(x => actMatch(x.h, q))
+  const yr = actYear();
+  const xs = all.map((h, i) => ({ h, i, r: rows[h.txid] })).filter(x => actMatch(x.h, q)).filter(x => !yr || (x.r?.time >= yr[2] && x.r?.time <= yr[3]))
     .filter(x => show === 'all' || (show === 'in' && x.r?.net > 0) || (show === 'out' && x.r?.net < 0) || (show === 'xfer' && xf[x.h.txid]) || (show === 'bare' && !labelOf('tx:' + x.h.txid)));
   const tk = (x) => x.r?.time ?? (x.h.height > 0 ? 0 : 9e12), big = (x) => x.r?.net == null ? -1 : Math.abs(x.r.net), small = (x) => x.r?.net == null ? Infinity : Math.abs(x.r.net);
   xs.sort({ new: (a, b) => (tk(b) - tk(a)) || (a.i - b.i), old: (a, b) => (tk(a) - tk(b)) || (b.i - a.i), big: (a, b) => (big(b) - big(a)) || (a.i - b.i), small: (a, b) => (small(a) - small(b)) || (a.i - b.i) }[sort]);
@@ -1585,14 +1595,16 @@ function renderActScreen() {
   if (!vault) return;
   paintTransferProposals();
   const all = txList[vault.name] || [], q = ($('#act-find').value || '').trim().toLowerCase();
-  listControls($('#act-ctl'), 'act', ACT_CTL, () => { actShown = ACT_PAGE; renderActScreen(); });
-  const { hits, key } = actView(all, q), narrowed = q || listPref('act', 'show', 'all') !== 'all';
+  const years = actYears();
+  if (!years.some(y => y[0] === listPref('act', 'year', 'all'))) listSave('act', 'year', 'all');   // a year chosen in another vault that this one has nothing in
+  listControls($('#act-ctl'), 'act', years.length > 1 ? [...ACT_CTL, { key: 'year', label: 'Year', def: 'all', as: 'select', options: [['all', fiatCcy() === 'AUD' ? 'Every financial year' : 'Every year'], ...years.map(y => [y[0], y[1]])] }] : ACT_CTL, () => { actShown = ACT_PAGE; renderActScreen(); });
+  const { hits, key } = actView(all, q), narrowed = q || listPref('act', 'show', 'all') !== 'all' || !!actYear();
   actView.last = { name: vault.name, hits };
   actFill($('#act-all'), hits.slice(0, actShown), key);
   if (!all.length) $('#act-all').innerHTML = `<tr><td colspan="5" class="muted">${txList[vault.name] ? 'Nothing has been paid in or out of this vault yet. The first deposit will show here.' : 'Reading the vault\u2026'}</td></tr>`;
   $('#act-csv').hidden = !hits.length; $('#act-csv').textContent = narrowed ? `Save these ${sats(hits.length)} as CSV` : 'Save as CSV';
   $('#act-count').innerHTML = narrowed ? `${sats(hits.length)} of ${sats(all.length)} \u00b7 <button type="button" class="linkish" id="act-clear">Clear</button>` : '';
-  if (narrowed) $('#act-clear').onclick = () => { $('#act-find').value = ''; listSave('act', 'show', 'all'); actShown = ACT_PAGE; renderActScreen(); };
+  if (narrowed) $('#act-clear').onclick = () => { $('#act-find').value = ''; listSave('act', 'show', 'all'); listSave('act', 'year', 'all'); actShown = ACT_PAGE; renderActScreen(); };
   if (!narrowed) $('#act-count').textContent = narrowed ? `${sats(hits.length)} of ${sats(all.length)}` : `${sats(all.length)} transaction${all.length === 1 ? '' : 's'}`;
   $('#act-more').hidden = hits.length <= actShown;
   $('#act-more').textContent = `Show ${sats(Math.min(ACT_PAGE, hits.length - actShown))} more`;
@@ -1959,7 +1971,7 @@ async function vaultReport() {
         return [r.time ? dateOf(r.time) : 'unconfirmed', `${r.net > 0 ? '+' : r.net < 0 ? '−' : ''}${amountIn([name], Math.abs(r.net || 0))}${worth}${rz && rz.gain !== null ? ' · realised ' + (rz.gain >= 0 ? '+' : '−') + money(Math.abs(rz.gain), ccy) : ''}${xf ? ' · transfer ' + (r.net < 0 ? 'to ' : 'from ') + xf.join(', ') : ''}${lab ? ' · ' + lab : ''} · ${r.txid.slice(0, 12)}…`]; }) });
     }
     blocks.push({ kind: 'para', text: `The recovery line is not in this report: it is on the recovery sheet (Vault settings › Save the recovery sheet), which should be kept apart from anything shared. ${priced ? 'Figures in ' + ccy + ' use ' + COST_METHODS[m].name.toLowerCase() + ' for cost; they are facts about the coins, not a tax position.' : ''}` });
-    const path = await invoke('report_pdf', { title: name, subtitle: `Vault report · ${vault.network} · printed ${new Date().toLocaleDateString()}`, blocks, file: `${name}-report` });
+    const path = await reportPdf({ title: name, subtitle: `Vault report · ${vault.network} · printed ${new Date().toLocaleDateString()}`, blocks, file: `${name}-report` });
     toast('Saved ' + path, 5000);
   } catch (e) { if (!/cancelled/.test(String(e))) fail(e); }
 }
@@ -1973,7 +1985,7 @@ const TAX_NOTES = {
   trust:  'For a trust: the trust works out the net capital gain the same way as an individual — losses first, then the 50% discount on gains from coins held over twelve months — and the discounted gain is distributed to beneficiaries, who gross it up and apply their own discount.',
   company: 'For a company: there is NO CGT discount. Capital losses offset capital gains (and carry forward subject to the continuity-of-ownership or business-continuity tests); the net capital gain is taxed at the company rate. Where a report splits coins held over 12 months, the split is kept for the record only.',
   smsf:   'For a self-managed super fund: losses first, then a one-third discount on gains from assets held over twelve months; the net gain is taxed at 15% in accumulation phase and is exempt to the extent the assets support retirement-phase pensions. The trustee’s actuary or accountant decides the split.',
-  other:  'Losses are set against gains first; any discount depends on who the taxpayer is. Give these figures to the entity’s accountant with the method named below.',
+  other:  'Losses are set against gains first; any discount depends on who the taxpayer is. Give these figures to the owner’s accountant with the method named below.',
 };
 const taxNote = (ent) => TAX_NOTES[(ent && ent.kind) || 'other'] || TAX_NOTES.other;
 /// Activity for vaults that are not the open one: the same calls the Home page makes, without switching to each. A
@@ -2066,7 +2078,7 @@ async function cgtReport(sc, [label, from, to]) {
   ] }];
   if (kind === 'smsf') {
     const ff = fundFacts(sc.entity), ms = ff.ms;
-    const rows2 = [['Members', ms.length ? ms.map(m => { const a = ageOf(m.born); return `${m.name}${a !== null ? `, ${a}` : ''} · ${PHASE_WORDS[m.phase] || m.phase}${m.share ? ` · ${m.share}%` : ''}`; }).join('\n') : 'none recorded — add them on the entity\u2019s page']];
+    const rows2 = [['Members', ms.length ? ms.map(m => { const a = ageOf(m.born); return `${m.name}${a !== null ? `, ${a}` : ''} · ${PHASE_WORDS[m.phase] || m.phase}${m.share ? ` · ${m.share}%` : ''}`; }).join('\n') : 'none recorded — add them on the owner\u2019s page']];
     if (net > 0 && ms.length) {
       // the estimate, step by step: losses are already inside `net`; the discount is one third of the long part; the exempt share comes off; 15% on the rest
       const longAfter = Math.max(0, longGain - Math.max(0, losses - shortGain)), shortAfter = Math.max(0, shortGain - losses);   // losses against short gains first (the usual choice), then long
@@ -2080,7 +2092,7 @@ async function cgtReport(sc, [label, from, to]) {
   }
   if (kind === 'trust') {
     const tf = trustFacts(sc.entity), rows2 = [];
-    if (!tf.bs.length) rows2.push(['Beneficiaries', 'none recorded — add them on the entity\u2019s page, with their intended share of the gain']);
+    if (!tf.bs.length) rows2.push(['Beneficiaries', 'none recorded — add them on the owner\u2019s page, with their intended share of the gain']);
     else if (net > 0) {
       // each beneficiary takes their share of the gain as the trust made it — losses already inside `net`, the discount applied by THEM according to what they are
       const longShare = longGain + shortGain > 0 ? Math.max(0, net) * (longGain / (longGain + shortGain)) : 0;
@@ -2103,7 +2115,7 @@ async function cgtReport(sc, [label, from, to]) {
   if (uv) blocks.push({ kind: 'para', text: `${assetTicker(uv)} is a stablecoin: each unit is priced at one US dollar, converted at the European Central Bank's reference rate for the day (the service names the fixing it used). Its gains and losses are the dollar's own moves against the ${ccy} between the day a unit arrived and the day it left; swapping it for L-BTC, or sending it, is a disposal. In Australia a stablecoin is a CGT asset like any other crypto asset — there is no exemption for a coin pegged to a currency.` });
   blocks.push({ kind: 'para', text: `This is a record drawn from the chain and the vaults’ ledgers, for an accountant or a return; it is not tax advice. ${methods.map(m => COST_METHODS[m].note).join(' ')}` });
   const file = `${sc.title}-cgt-${label.replace('–', '-')}`;
-  const path = await invoke('report_pdf', { title: `${sc.title} — capital gains ${label}`, subtitle: `${sats(rows.length)} disposal${rows.length === 1 ? '' : 's'} · net ${net >= 0 ? '+' : '−'}${money(Math.abs(net), ccy)} before discount · printed ${new Date().toLocaleDateString()}`, blocks, file });
+  const path = await reportPdf({ title: `${sc.title} — capital gains ${label}`, subtitle: `${sats(rows.length)} disposal${rows.length === 1 ? '' : 's'} · net ${net >= 0 ? '+' : '−'}${money(Math.abs(net), ccy)} before discount · printed ${new Date().toLocaleDateString()}`, blocks, file });
   toast('Saved ' + path, 6000);
 }
 /// Rows in the scope marked stolen or lost, oldest first, with what each ledger knows of them.
@@ -2153,7 +2165,7 @@ async function lossReport(sc) {
   }
   blocks.push({ kind: 'heading', text: 'For the tax return' });
   blocks.push({ kind: 'para', text: `In Australia, coins stolen or lost are CGT event C1 (loss or destruction of a CGT asset). The capital proceeds are nil, so the capital loss is the cost base of the coins — ${ccy ? money(totalCost, ccy) : 'as above'}${known.length < rows.length ? ' at least' : ''} here — claimed in the income year the loss is discovered, and only against capital gains. ${taxNote(sc.entity)} The ATO asks for evidence that the coins existed and were the entity’s (the ledgers and the transactions above), that they are gone (the addresses they went to, which the entity does not control), and that steps were taken to recover them (the police or exchange report; keep its reference with this document). In the United States a theft loss on personal-use property is not deductible for 2018 to 2025 under TCJA; the figures above still give the basis that leaves the books.` });
-  const path = await invoke('report_pdf', { title: `${sc.title} — stolen and lost`, subtitle: `${sats(rows.length)} row${rows.length === 1 ? '' : 's'} · ${amountsText(unitsOfRows(rows.map(x => [x.vault, x.r.sats])))} · printed ${new Date().toLocaleDateString()}`, blocks, file: `${sc.title}-stolen-and-lost` });
+  const path = await reportPdf({ title: `${sc.title} — stolen and lost`, subtitle: `${sats(rows.length)} row${rows.length === 1 ? '' : 's'} · ${amountsText(unitsOfRows(rows.map(x => [x.vault, x.r.sats])))} · printed ${new Date().toLocaleDateString()}`, blocks, file: `${sc.title}-stolen-and-lost` });
   toast('Saved ' + path, 6000);
 }
 /// The holdings-by-provenance report: what share of the holding each status is, the balances off the chain with
@@ -2196,7 +2208,7 @@ async function provHoldingsReport(sc) {
   const unk = provUnknowns(names).length;
   blocks.push({ kind: 'heading', text: 'Method and limits' });
   blocks.push({ kind: 'para', text: `A coin is KYC when the owner marked it so, when it came from an exchange account the owner holds, or when it was built from such a coin. Known covers coins a counterparty can tie to the owner — a payer, a custodian, a Lightning node’s public identity, a swap provider that saw both sides of a trade. Private is a positive statement by the owner that nothing links the coin to them; the app never infers it. Unclassified is the honest default.${unk ? ` ${sats(unk)} coin${unk === 1 ? '' : 's'} here ${unk === 1 ? 'is' : 'are'} still unclassified.` : ''} Public records (sanctions lists, seizures, exchange and service wallets) are matched on the owner’s device against a signed snapshot and shown with their source and date; a record never sets a status. This document describes the owner’s records on the date prepared; it is not a verdict on the coins, and it is not a report from a chain-analysis service.${prov.skipped.length ? ` ${prov.skipped.join(', ')} could not be read and ${prov.skipped.length === 1 ? 'is' : 'are'} left out.` : ''}` });
-  const path = await invoke('report_pdf', { title: `${sc.title} — holdings by provenance`, subtitle: `${sats(R.total)} sats${worth(R.total)} · ${order.map(k => `${PROV_WORD[k]} ${(R.by[k] / R.total * 100).toFixed(0)}%`).join(' · ')} · printed ${new Date().toLocaleDateString()}`, blocks, file: `${sc.title}-provenance` });
+  const path = await reportPdf({ title: `${sc.title} — holdings by provenance`, subtitle: `${sats(R.total)} sats${worth(R.total)} · ${order.map(k => `${PROV_WORD[k]} ${(R.by[k] / R.total * 100).toFixed(0)}%`).join(' · ')} · printed ${new Date().toLocaleDateString()}`, blocks, file: `${sc.title}-provenance` });
   toast('Saved ' + path, 6000);
 }
 /// The source-of-funds report: every coin held, oldest first — when it came, how much, who can link it and why, how
@@ -2247,7 +2259,7 @@ async function sourceOfFundsReport(sc) {
   }
   blocks.push({ kind: 'heading', text: 'What this document is' });
   blocks.push({ kind: 'para', text: `A statement of the owner’s records on the date prepared, produced on their own device: no address was sent to any service to make it, and no chain-analysis score appears in it. Where a public record is shown it carries its source and its date and is not a verdict. Where a coin is marked KYC the regulated party named can confirm the purchase from its own records; where a coin is Known the counterparty named can; where it is Private the owner is the only witness, and the trail says why they say so.${prov.skipped.length ? ` ${prov.skipped.join(', ')} could not be read and ${prov.skipped.length === 1 ? 'is' : 'are'} left out.` : ''}` });
-  const path = await invoke('report_pdf', { title: `${sc.title} — source of funds`, subtitle: `${sats(coins.length)} coin${coins.length === 1 ? '' : 's'} · ${sats(total)} sats${ccy && quoted ? ` · ${money(worthThen, ccy)} when received` : ''} · printed ${new Date().toLocaleDateString()}`, blocks, file: `${sc.title}-source-of-funds` });
+  const path = await reportPdf({ title: `${sc.title} — source of funds`, subtitle: `${sats(coins.length)} coin${coins.length === 1 ? '' : 's'} · ${sats(total)} sats${ccy && quoted ? ` · ${money(worthThen, ccy)} when received` : ''} · printed ${new Date().toLocaleDateString()}`, blocks, file: `${sc.title}-source-of-funds` });
   toast('Saved ' + path, 6000);
 }
 /// The report buttons, wherever they sit: Home (this vault), an entity's page (its vaults), the entities page (all).
@@ -2256,6 +2268,25 @@ function scopeFromButton(b) {
   if (b.dataset.scope === 'entity') { const e = entityOf(b.dataset.id); return e ? scopeOfEntity(e) : null; }
   if (b.dataset.scope === 'all') return scopeOfAll();
   return vault ? scopeOfVault(vault) : null;
+}
+// A report is shown before it is saved: what the PDF will say, read on screen first. Saving asks where; closing
+// saves nothing (and ends as a cancelled save does, so callers say nothing).
+function reportPdf(args) {
+  return new Promise((done, stop) => {
+    const m = $('#report-modal'), body = $('#report-body'), was = document.activeElement;
+    $('#report-title').textContent = args.title; $('#report-sub').textContent = args.subtitle || '';
+    body.innerHTML = (args.blocks || []).map(b => b.kind === 'heading' ? `<h3 style="font-family:var(--display);font-size:16px;margin:18px 0 6px">${esc(b.text)}</h3>`
+      : b.kind === 'para' ? `<p style="margin:6px 0;font-size:14px;line-height:1.5">${esc(b.text)}</p>`
+      : b.kind === 'facts' ? `<table style="width:100%;border-collapse:collapse;font-size:13.5px;margin:4px 0 8px">${(b.rows || []).map(r => `<tr style="border-top:1px solid var(--line)"><td class="muted" style="padding:5px 12px 5px 0;vertical-align:top;width:38%">${esc(r[0])}</td><td style="padding:5px 0;word-break:break-word">${esc(r[1])}</td></tr>`).join('')}</table>`
+      : b.kind === 'chart' ? `<div class="muted" style="font-size:13px;border:1px dashed var(--line);border-radius:6px;padding:10px 12px;margin:8px 0">Chart: ${esc((b.chart && b.chart.title) || 'over time')}${b.chart ? `, ${esc(b.chart.from_label || '')} to ${esc(b.chart.to_label || '')}` : ''}. Drawn in the PDF.</div>` : '').join('');
+    const end = () => { m.classList.remove('on'); document.removeEventListener('keydown', key, true); $('#report-save').disabled = false; if (was && was.focus) try { was.focus(); } catch {} };
+    const key = (e) => { if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); end(); stop('cancelled'); } };
+    $('#report-close').onclick = () => { end(); stop('cancelled'); };
+    $('#report-save').onclick = async () => { $('#report-save').disabled = true;
+      try { const path = await invoke('report_pdf', args); end(); done(path); } catch (e) { $('#report-save').disabled = false; if (!/cancelled/.test(String(e))) { end(); stop(e); } } };   // a cancelled save dialog leaves the preview open
+    document.addEventListener('keydown', key, true);
+    m.classList.add('on'); body.scrollTop = 0; $('#report-save').focus();
+  });
 }
 async function withScope(b, run) {
   const sc = scopeFromButton(b); if (!sc) return;
@@ -5144,8 +5175,11 @@ function renderPlace() {
 // ---------- Keys: every key across every vault; a row opens the same card the vault's Keys screen opens ----------
 function openKeyFromApp(pub) {
   const home = keyHome(pub); if (!home) return;
+  // the key's card is drawn from a vault it signs for, but looking at a key is not choosing a vault: the vault that
+  // was selected is put back when the person goes on to anything that is not that vault's own screens
+  if (!show.keyWas) show.keyWas = { name: vault ? vault.name : null };
   keyFrom = 'allkeys'; vault = store.vaults.find(v => v.name === home.name) || home;
-  show('keys'); openKeyCard(pub);
+  show.keyHold = true; show('keys'); show.keyHold = false; openKeyCard(pub);
 }
 // ---------- Activity across the whole profile: every vault's payments in one list ----------
 // One row per payment; a move between the person's own vaults is one row (the side it left), not two. Rows can be
@@ -5464,7 +5498,7 @@ function entityChips(current, slot, pick) {
 function entityForm(slot, e, done) {
   const id = e ? e.id : '';
   slot.innerHTML = `<form class="stack tight" id="ent-form" style="margin-top:10px;padding:16px;border:1px solid var(--line);border-radius:8px;background:var(--ground);max-width:520px">
-      <div class="label">${e ? 'This entity' : 'A new entity'}</div>
+      <div class="label">${e ? 'This owner' : 'A new owner'}</div>
       <div class="field"><div class="label">Name</div><input id="ef-name" maxlength="80" placeholder="the company, the trust, your own name" value="${esc(e ? e.name : '')}"></div>
       <div class="field"><div class="label">Kind</div><div class="seg" role="radiogroup" id="ef-kind">${ENTITY_KINDS.map(([k, w]) => `<button type="button" role="radio" aria-checked="${(e ? e.kind : 'person') === k ? 'true' : 'false'}" data-kind="${k}">${w}</button>`).join('')}</div></div>
       <div class="field" id="ef-born-row" hidden><div class="label">Date of birth</div><input id="ef-born" maxlength="10" placeholder="YYYY-MM-DD" value="${esc(e ? e.born || '' : '')}" style="max-width:160px"><div class="muted" style="font-size:13px">Age matters when this person is a fund\u2019s member or a trust\u2019s beneficiary.</div></div>
@@ -5473,13 +5507,13 @@ function entityForm(slot, e, done) {
         <div class="muted" style="font-size:13px" id="ef-members-note"></div>
         <div id="ef-member-rows" class="stack tight" style="margin-top:6px"></div>
         <div class="row" style="margin-top:6px"><button class="btn small" type="button" id="ef-member-add">Add a member</button></div></div>
-      <div class="row" style="gap:8px"><button class="btn small primary" type="submit">${e ? 'Save' : 'Add this entity'}</button><button class="btn small" type="button" id="ef-cancel">Cancel</button></div>
+      <div class="row" style="gap:8px"><button class="btn small primary" type="submit">${e ? 'Save' : 'Add this owner'}</button><button class="btn small" type="button" id="ef-cancel">Cancel</button></div>
       <div class="muted" id="ef-note-line" aria-live="polite"></div></form>`;
   let kind = e ? e.kind : 'person';
   // a fund's members or a trust's beneficiaries: the same row, with a phase for a fund and a kind for a trust
   const others = (store.entities || []).filter(x => x.id !== id).sort((a, b) => a.name.localeCompare(b.name));
   const memberRow = (m) => { const d = document.createElement('div'); d.className = 'row'; d.style.cssText = 'gap:6px;flex-wrap:wrap;align-items:center';
-    d.innerHTML = `<select class="m-ent" style="flex:0 1 170px" title="Someone already in the entities list: their name and date of birth come from there"><option value="">not in the list</option>${others.map(x => `<option value="${esc(x.id)}">${esc(x.name)} \u00b7 ${esc(kindWord(x.kind).toLowerCase())}</option>`).join('')}</select>
+    d.innerHTML = `<select class="m-ent" style="flex:0 1 170px" title="Someone already in the owners list: their name and date of birth come from there"><option value="">not in the list</option>${others.map(x => `<option value="${esc(x.id)}">${esc(x.name)} \u00b7 ${esc(kindWord(x.kind).toLowerCase())}</option>`).join('')}</select>
       <input class="m-name" maxlength="80" placeholder="name" value="${esc(m.name || '')}" style="flex:1 1 140px"><input class="m-born" placeholder="born YYYY-MM-DD" value="${esc(m.born || '')}" style="flex:0 1 150px" maxlength="10">
       <select class="m-phase" style="flex:0 1 190px"><option value="accumulation">accumulation</option><option value="ttr">transition to retirement</option><option value="retirement">retirement phase</option></select>
       <select class="m-kind" style="flex:0 1 150px"><option value="person">a person</option><option value="company">a company</option><option value="trust">a trust</option><option value="smsf">a super fund</option></select>
@@ -5507,7 +5541,7 @@ function entityForm(slot, e, done) {
   $$('#ef-kind [data-kind]').forEach(b => b.onclick = () => { kind = b.dataset.kind; $$('#ef-kind [data-kind]').forEach(x => x.setAttribute('aria-checked', x === b ? 'true' : 'false')); showMembers(); });
   $('#ef-cancel').onclick = () => { slot.innerHTML = ''; };
   $('#ent-form').onsubmit = async (ev) => {
-    ev.preventDefault(); const name = $('#ef-name').value.trim(); if (!name) return toast('Give the entity a name');
+    ev.preventDefault(); const name = $('#ef-name').value.trim(); if (!name) return toast('Give the owner a name');
     try {
       const before = new Set((store.entities || []).map(x => x.id));
       store = await invoke('entity_save', { id, name, kind, note: $('#ef-note').value, members: kind === 'smsf' || kind === 'trust' ? readMembers() : null, born: kind === 'person' ? $('#ef-born').value.trim() : null });
@@ -5521,9 +5555,9 @@ function entityForm(slot, e, done) {
 async function vaultEntitySet(name, id, then) { try { store = await invoke('vault_entity_set', { name, entity: id }); if (vault) vault = store.vaults.find(x => x.name === vault.name) || vault; if (then) then(); } catch (e) { fail(e); } }
 function renderEntities() {
   const ents = (store.entities || []).slice().sort((a, b) => a.name.localeCompare(b.name)), un = store.vaults.filter(v => !v.entity || !entityOf(v.entity));
-  $('#ent-sum').textContent = ents.length ? `${sats(ents.length)} ${ents.length === 1 ? 'entity' : 'entities'} · ${sats(store.vaults.length - un.length)} vault${store.vaults.length - un.length === 1 ? '' : 's'} with an owner${un.length ? ` · ${un.length} without — open an entity to claim them` : ''}` : '';
+  $('#ent-sum').textContent = ents.length ? `${sats(ents.length)} ${ents.length === 1 ? 'entity' : 'entities'} · ${sats(store.vaults.length - un.length)} vault${store.vaults.length - un.length === 1 ? '' : 's'} with an owner${un.length ? ` · ${un.length} without — open an owner to claim them` : ''}` : '';
   const list = $('#ent-list'); list.innerHTML = '';
-  if (!ents.length) list.innerHTML = `<div class="sum-empty">No entity yet. ${store.vaults.length ? 'Name the first — yourself, a company, a trust — and put its vaults under it.' : ''}</div>`;
+  if (!ents.length) list.innerHTML = `<div class="sum-empty">No owner yet. ${store.vaults.length ? 'Name the first — yourself, a company, a trust — and put its vaults under it.' : ''}</div>`;
   for (const e of ents) {
     const vs = vaultsOf(e.id), row = document.createElement('div'); row.className = 'tp rowpick'; row.dataset.entity = e.id; row.setAttribute('role', 'link'); row.tabIndex = 0;
     row.innerHTML = `<div class="tp-art">${iconHtml('entity', e.id, 40, entGlyph(e))}</div><div class="tp-what"><div class="tp-head"><b>${esc(e.name)}</b> <span class="ent-kind" style="margin-left:6px">${esc(kindWord(e.kind))}</span></div><div class="muted" style="font-size:13px">${vs.length ? vs.map(v => esc(v.name)).join(' · ') : 'no vaults yet'}</div></div><div class="tp-act"><span class="muted" style="font-size:13px">${sats(vs.length)} vault${vs.length === 1 ? '' : 's'}</span></div>`;
@@ -5595,7 +5629,7 @@ function renderEntity() {
   askTwice($('#ent-del'), 'Forget this owner? Its vaults stay; they are simply unassigned again.', 'Yes, forget it', async () => { try { store = await invoke('entity_delete', { id: e.id }); show('entities'); } catch (err) { fail(err); } });
   const main = vs.filter(v => v.network === 'mainnet').map(v => v.name), sum = $('#ent-summary');
   if (main.length) renderSummary(sum, main, { title: 'Over time', empty: 'Nothing has arrived in these vaults yet.', extra: `${sats(main.length)} vault${main.length === 1 ? '' : 's'} of ${esc(e.name)}, counted together. A transfer between them is a move, not a sale.` });
-  else sum.innerHTML = '<div class="label">Over time</div><div class="sum-empty">No vault on mainnet belongs to this entity yet, so there is nothing to draw.</div>';
+  else sum.innerHTML = '<div class="label">Over time</div><div class="sum-empty">No vault on mainnet belongs to this owner yet, so there is nothing to draw.</div>';
 }
 function renderKeys(force) {
   if (!vault) return;
@@ -6996,7 +7030,7 @@ function renderProfileCard() {
     $('#pc-generate').textContent = profile.persona_seed ? 'Regenerate' : 'Generate'; }
 }
 function renderPersonaCard() {}
-askTyped($('#pc-generate'), 'Generate a persona into this profile? Everything in it is replaced: every vault, record, entity and place. It cannot be undone.', 'replace', 'Replace everything', async () => {
+askTyped($('#pc-generate'), 'Generate a persona into this profile? Everything in it is replaced: every vault, record, owner and place. It cannot be undone.', 'replace', 'Replace everything', async () => {
   const seed = $('#pc-seed').value.trim(); $('#pc-generate').disabled = true;
   try { const made = await invoke('persona_generate', { seed: seed || null }); store = await invoke('store_get'); vault = store.vaults[0] || null; renderTabs(); profilesView = await invoke('profiles_list').catch(() => profilesView); profile = (profilesView && profilesView.current) || profile;
     const out = $('#pc-persona-out'); out.hidden = false;

@@ -424,7 +424,7 @@
 
     <section id="s-entities" class="screen">
       <div class="card"><div class="label">Who owns what</div>
-        <div class="muted" style="font-size:13.5px;max-width:720px">A person, a company, a trust, a fund — each vault belongs to one, and each return is about one. An entity’s page shows its vaults and the figures across them.</div>
+        <div class="muted" style="font-size:13.5px;max-width:720px">A person, a company, a trust, a fund — each vault belongs to one, and each return is about one. An owner’s page shows its vaults and the figures across them.</div>
         <div class="muted" id="ent-sum" style="font-size:13px"></div>
         <div class="tp-list" id="ent-list"></div>
         <div class="row" style="margin-top:12px;gap:8px;flex-wrap:wrap"><button class="btn primary" type="button" id="ent-new">New owner</button><button class="btn small" type="button" data-cgt-report data-scope="all" title="Every disposal across every mainnet vault in a financial year — for the whole picture; a return is still per entity">CGT report, all vaults</button><button class="btn small" type="button" data-loss-report data-scope="all" title="Every row marked stolen or lost across every vault">Stolen and lost, all vaults</button><button class="btn small" type="button" data-prov-report data-scope="all" title="Who can link the coins across every mainnet vault">Provenance, all vaults</button><button class="btn small" type="button" data-funds-report data-scope="all" title="Every coin held across every mainnet vault, oldest first, with who can link it and why">Source of funds, all vaults</button></div>
@@ -968,6 +968,11 @@
   <select id="spark-unlock-card" hidden aria-hidden="true" tabindex="-1"></select>
   <div class="row" id="spark-unlock-actions"><button type="submit" class="btn primary" id="spark-unlock-go" disabled>Open the reader</button><button type="button" class="btn" id="spark-unlock-pinpad" hidden>Enter the PIN on the reader</button><button type="button" class="btn" id="spark-unlock-cancel">Cancel</button></div>
 </form></div>
+<div class="modal" id="report-modal" role="dialog" aria-modal="true" aria-labelledby="report-title"><div class="box" style="width:820px;max-height:90vh;padding:0;gap:0">
+  <div style="padding:22px 28px 14px;border-bottom:1px solid var(--line)"><div class="cap">Report, before it is saved</div><h2 id="report-title"></h2><div class="muted" id="report-sub" style="font-size:13px;margin-top:4px"></div></div>
+  <div id="report-body" style="overflow:auto;padding:18px 28px;flex:1;min-height:0" tabindex="0"></div>
+  <div class="row" style="padding:14px 28px;border-top:1px solid var(--line);justify-content:space-between;gap:10px;flex-wrap:wrap"><div class="muted" style="font-size:13px;align-self:center">This is what the PDF will say. Nothing is saved until you choose where.</div><div class="row" style="gap:8px"><button type="button" class="btn" id="report-close">Close</button><button type="button" class="btn primary" id="report-save">Save as PDF…</button></div></div>
+</div></div>
 <div class="modal" id="single-modal"><div class="box">
   <div class="row" style="color:var(--no)"><svg width="18" height="18"><use href="#i-warn"/></svg><h2>One key means no way back</h2></div>
   <div>A single-key vault has exactly one copy of its private key, inside one key. There is no seed phrase and no backup. If that key is lost, damaged, wiped or its PIN is locked, the funds are gone for good.</div>
