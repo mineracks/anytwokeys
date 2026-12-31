@@ -11,7 +11,8 @@ window.__layoutAudit = (MIN = 8, EDGE = 12) => {
   const vis = (e) => { const r = e.getBoundingClientRect(); const cs = getComputedStyle(e); return r.width > 0 && r.height > 0 && cs.visibility !== 'hidden' && cs.display !== 'none' && cs.position !== 'absolute' && cs.position !== 'fixed'; };
   const INLINE = '.pencil';
   const hasCtl = (e) => (e.matches(CONTROL) && !e.matches(INLINE)) || [...e.querySelectorAll(CONTROL)].some(c => !c.matches(INLINE));
-  const skipParent = (e) => e.matches('table, thead, tbody, tr, .seg');
+  // rows of a ruled list touch, as a table's do; the report preview's body and its footer bar are parted by a rule, each with its own padding
+  const skipParent = (e) => e.matches('table, thead, tbody, tr, .seg, .tp-list, .tp-group, #report-modal > .box');
   const name = (e) => { let s = e.tagName.toLowerCase(); if (e.id) s += '#' + e.id; else if (e.className && typeof e.className === 'string') s += '.' + e.className.trim().split(/\s+/).slice(0, 2).join('.'); const t = (e.innerText || e.value || e.placeholder || '').trim().replace(/\s+/g, ' ').slice(0, 28); return t ? `${s} "${t}"` : s; };
   const inView = (e) => { for (let p = e; p; p = p.parentElement) { if (p.hidden) return false; if (p.classList && p.classList.contains('screen') && !p.classList.contains('on')) return false; if (p.classList && p.classList.contains('modal') && !p.classList.contains('on')) return false; } return true; };
   const out = [], seen = new Set();

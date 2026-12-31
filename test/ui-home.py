@@ -147,7 +147,7 @@ with sync_playwright() as p:
     pg.keyboard.press("ArrowLeft"); pg.wait_for_timeout(500); check("the left arrow key comes back up it", pg.evaluate("__detailAsked.txid") == T[1] and "−5,190" in pg.inner_text("#tx-facts"))
     pg.locator("#s-tx").screenshot(path=str(out / "tx-detail.png"))
     pg.fill("#tx-label", "laptop stand"); pg.keyboard.press("Enter"); pg.wait_for_timeout(400)
-    check("a label becomes the title and the last breadcrumb", pg.inner_text("#title") == "laptop stand" and "laptop stand" in pg.inner_text("#crumbs") and "Saved" in pg.inner_text("#tx-saved"), pg.inner_text("#title"))
+    check("a label becomes the title, and the last breadcrumb still says which transaction this is (date · amount)", pg.inner_text("#title") == "laptop stand" and pg.inner_text("#crumbs .here") == "17 Sep · −5,190 sats" and "Saved" in pg.inner_text("#tx-saved"), pg.inner_text("#title") + " | " + pg.inner_text("#crumbs"))
     pg.click("#tx-note"); pg.keyboard.type("Ordered 17 Sep, invoice 4471.\nAsk Sam about the warranty."); pg.wait_for_timeout(300)
     check("a note is not saved on every keystroke", (pg.evaluate("window.__noteCalls") or 0) == 0 and "Not saved yet" in pg.inner_text("#tx-saved"))
     pg.wait_for_timeout(1400)
@@ -184,9 +184,12 @@ with sync_playwright() as p:
     check("and the next photo is kept as taken", pg.evaluate("__dropped.keepOriginal") is True and pg.evaluate("__dropped.paths.length") == 1)
     pg.click("#tx-strip"); pg.hover("#tx-files .att >> nth=2"); pg.click("#tx-files [data-att-x='2']"); pg.click("#tx-files [data-att-x='2']"); pg.wait_for_timeout(300)
     # ---- a picture from a camera (WebKit here has none: the devices are stood in for, the rest is the real code) ----
+    # the stand-ins go on MediaDevices.prototype, not on navigator.mediaDevices itself: WebKit can collect that wrapper object
+    # and hand out a fresh one, and a stand-in set on the old one went with it (the layout audit's passes were enough to
+    # set that off, so the real camera was asked for and never answered)
     pg.evaluate("""() => { const fake = () => { const c = document.createElement('canvas'); c.width = 640; c.height = 480; const x = c.getContext('2d'); x.fillStyle = '#b08420'; x.fillRect(0, 0, 640, 480); return c; };
-      window.__camAsked = []; navigator.mediaDevices.getUserMedia = async (q) => { __camAsked.push(q.video.deviceId ? q.video.deviceId.exact : ''); const s = new MediaStream(); s.getVideoTracks = () => [{ getSettings: () => ({ deviceId: q.video.deviceId ? q.video.deviceId.exact : 'builtin' }), stop() {} }]; s.getTracks = () => s.getVideoTracks(); return s; };
-      navigator.mediaDevices.enumerateDevices = async () => [{ kind: 'videoinput', deviceId: 'builtin', label: 'MacBook Pro Camera' }, { kind: 'audioinput', deviceId: 'mic', label: 'Microphone' }, { kind: 'videoinput', deviceId: 'phone', label: 'Piers’s iPhone Camera' }];
+      window.__camAsked = []; MediaDevices.prototype.getUserMedia = async (q) => { __camAsked.push(q.video.deviceId ? q.video.deviceId.exact : ''); const s = new MediaStream(); s.getVideoTracks = () => [{ getSettings: () => ({ deviceId: q.video.deviceId ? q.video.deviceId.exact : 'builtin' }), stop() {} }]; s.getTracks = () => s.getVideoTracks(); return s; };
+      MediaDevices.prototype.enumerateDevices = async () => [{ kind: 'videoinput', deviceId: 'builtin', label: 'MacBook Pro Camera' }, { kind: 'audioinput', deviceId: 'mic', label: 'Microphone' }, { kind: 'videoinput', deviceId: 'phone', label: 'Piers’s iPhone Camera' }];
       const v = document.querySelector('#shot-video'); Object.defineProperty(v, 'videoWidth', { get: () => 640 }); Object.defineProperty(v, 'videoHeight', { get: () => 480 }); Object.defineProperty(v, 'srcObject', { set() {}, get() { return null; } });
       const draw = CanvasRenderingContext2D.prototype.drawImage; CanvasRenderingContext2D.prototype.drawImage = function (src, ...r) { return draw.call(this, src === v ? fake() : src, ...r); }; }""")
     before = tiles_.count(); pg.click("#tx-camera"); pg.wait_for_timeout(400)
@@ -396,7 +399,11 @@ with sync_playwright() as p:
     pg.evaluate("vault = store.vaults[0]; show('home')"); pg.wait_for_timeout(500)
     # ---- whose screens are these, and is the node there? ----
     side = pg.inner_text(".side")
-    check("the sidebar heads the vault's screens with the vault's name, and keeps the app's own things apart", pg.inner_text("#side-vault").lower() == "demo vault" and "App settings" in side and pg.evaluate("() => { const s = [...document.querySelectorAll('.side .nav[data-go]')].map(n => n.dataset.go); return s.indexOf('settings') === s.length - 1 && !!document.querySelector('.sidefoot .nav[data-go=settings]'); }"), side[:200])
+    tabs_ = pg.evaluate("[...document.querySelectorAll('#vt-tabs button')].filter(b => b.offsetParent).map(b => b.textContent.trim()).join(' | ')")
+    check("the vault's screens are tabs at the head of its page, under the vault's name, and the sidebar keeps the app's own things apart",
+          pg.inner_text("#title") == "demo vault" and pg.get_attribute("#vt-tabs", "aria-label") == "This vault" and tabs_ == "Summary | Activity | Coins | Keys | More"
+          and pg.evaluate("document.querySelector('#side-vault').textContent").lower() == "demo vault" and "App settings" in side
+          and pg.evaluate("() => { const s = [...document.querySelectorAll('.side .nav[data-go]')].filter(n => n.offsetParent).map(n => n.dataset.go); return s.indexOf('settings') === s.length - 1 && !s.some(g => ['home', 'send', 'receive', 'coins', 'keys', 'vault'].includes(g)); }"), tabs_ + " || " + side[:200])
     check("the light is green on a fresh answer and names the node", pg.get_attribute("#node", "data-state") == "online" and pg.inner_text("#node-text") == "Online · mineracks node" and "block 967,686" in pg.get_attribute("#node", "title") and "84 ms" in pg.get_attribute("#node", "title"), pg.inner_text("#node-text"))
     nb = pg.locator("#node").bounding_box(); check("bottom left of the window", nb["x"] < 60 and nb["y"] > 700, str(nb))
     pg.evaluate("window.__nodeDown = true"); pg.click("#node"); pg.click("#net-recheck"); pg.wait_for_timeout(300)
@@ -418,8 +425,8 @@ with sync_playwright() as p:
           pg.get_attribute("#node", "data-state") == "paused" and "Offline · by choice" in pg.inner_text("#node-text") and pg.evaluate("__offline") is True)
     pg.evaluate("checkNode()"); pg.wait_for_timeout(300)
     check("and the app stops asking the node at all — offline is kept, not merely displayed", pg.evaluate("__nodeAsked.length") == asked)
-    pg.evaluate("show('settings')"); pg.wait_for_timeout(200)
-    check("the switch in App settings shows the same state", "on" in (pg.get_attribute("#offline-switch", "class") or ""))
+    pg.evaluate("show('settings')"); pg.wait_for_timeout(200); pg.click('#set-secs [data-sec="conn"]'); pg.wait_for_timeout(200)
+    check("the switch in App settings shows the same state", pg.locator("#offline-switch").is_visible() and "on" in (pg.get_attribute("#offline-switch", "class") or ""))
     pg.locator("#net-menu").wait_for(state="hidden")
     pg.click("#node"); pg.wait_for_timeout(150)
     check("offline, the light offers the way back and stops offering to check", pg.inner_text("#net-toggle") == "Go back online" and not pg.locator("#net-recheck").is_visible())
@@ -431,8 +438,8 @@ with sync_playwright() as p:
     check("every sidebar entry keeps its height when the list outgrows the window, and the whole of it can be reached",
           pg.evaluate("""() => { const s = document.querySelector('.side');
             const items = [...s.querySelectorAll('.nav, .sidegroup')];
-            return items.every(n => n.hidden || n.getBoundingClientRect().height > 8) && (s.scrollHeight <= s.clientHeight || getComputedStyle(s).overflowY === 'auto'); }"""),
-          pg.evaluate("JSON.stringify([...document.querySelectorAll('.side .sidegroup')].map(n => [n.textContent.slice(0,14), Math.round(n.getBoundingClientRect().height)]))"))
+            return items.every(n => n.hidden || n.closest('[hidden]') || n.getBoundingClientRect().height > 8) && (s.scrollHeight <= s.clientHeight || getComputedStyle(s).overflowY === 'auto'); }"""),
+          pg.evaluate("JSON.stringify([...document.querySelectorAll('.side .sidegroup')].filter(n => !n.closest('[hidden]')).map(n => [n.textContent.slice(0,14), Math.round(n.getBoundingClientRect().height)]))"))
 
     # ---- the ledger: checked against figures worked out by hand, not by the code under test ----
     L1 = pg.evaluate("""buildLedger([{ name: 'A', rows: [{ txid: 'd1', time: 1000, net: 100000, quote: { price: 50000 } }] }])""")
@@ -608,27 +615,30 @@ with sync_playwright() as p:
           pg.inner_text("#keys-list")[:200])
     check("the seal note says how THIS vault comes back: seed words plus the descriptor", "seed words" in pg.inner_text("#seal-note") and "descriptor" in pg.inner_text("#seal-note"))
     check("and the YubiKey firmware / end-of-life card is not shown for keys that are not YubiKeys", not pg.locator("#key-life").is_visible())
-    check("and on Keys the line is still blurred until revealed — the rule that now serves both",
-          "blur" in pg.evaluate("getComputedStyle(document.querySelector('#keys-desc')).filter"))
+    pg.click('#vt-sub button[data-go="backup"]'); pg.wait_for_timeout(500)   # the recovery line is Backup's now, beside Keys under the Keys tab
+    check("and on Backup the line is still blurred until revealed — the rule that now serves both",
+          pg.locator("#s-backup.on").count() == 1 and pg.locator("#keys-desc").is_visible() and "blur" in pg.evaluate("getComputedStyle(document.querySelector('#keys-desc')).filter"))
     kd = pg.inner_text("#keys-desc-ext") if pg.locator("#keys-desc-ext").is_visible() else ""
-    check("the recovery line on Keys is described as what it is — a standard wallet descriptor — with no word of seals, cc= or PINs",
+    check("the recovery line on Backup is described as what it is — a standard wallet descriptor — with no word of seals, cc= or PINs",
           "wallet descriptor" in kd and "seed words" in kd and not pg.locator("#keys-desc-cards").is_visible(), kd[:160])
     pg.evaluate("show('send')"); pg.wait_for_timeout(500)
     check("Send can build a spend from this vault of devices, and says it is signed by scanning codes — nothing about cards or 'not built'",
           pg.locator("#ext-send").is_visible() and "scanning the code" in pg.inner_text("#ext-send") and "PIN" not in pg.inner_text("#ext-send") and "not built" not in pg.inner_text("#ext-send") and not pg.locator("#build-btn").is_disabled(), pg.inner_text("#ext-send"))
-    pg.evaluate("renderVaultSettings.shown = null; show('vault')"); pg.wait_for_timeout(400)
+    pg.evaluate("show('backup')"); pg.wait_for_timeout(400)   # Vault settings no longer carries a copy of the line: the one on Backup is the only one
     real = pg.evaluate("vault.ext")
     # what the person SEES, not what the text is: the first version scrambled it but left it unblurred (Piers, 21:27)
     blur = lambda sel: pg.evaluate("(s) => getComputedStyle(document.querySelector(s)).filter", sel)
-    check("Vault settings keeps the recovery line HIDDEN until asked, as Keys does — scrambled AND blurred, the same look",
-          pg.inner_text("#vs-desc") != real and "blur" in blur("#vs-desc") and pg.locator("#vs-desc-reveal").is_visible(), blur("#vs-desc"))
-    pg.click("#vs-desc-reveal"); pg.wait_for_timeout(300)
-    check("and shows it plainly when asked", pg.inner_text("#vs-desc") == real and "blur" not in blur("#vs-desc"), blur("#vs-desc"))
-    check("an xpub vault is offered a way to take its other wallet's wording", pg.locator("#vs-rewrite").is_visible())
+    check("Backup keeps the recovery line HIDDEN until asked — scrambled AND blurred — and Vault settings no longer shows a copy of it",
+          pg.locator("#keys-desc").is_visible() and pg.inner_text("#keys-desc") != real and "blur" in blur("#keys-desc") and pg.locator("#desc-reveal").is_visible() and not pg.locator("#vs-desc").is_visible(), blur("#keys-desc"))
+    pg.click("#desc-reveal"); pg.wait_for_timeout(300)
+    check("and shows it plainly when asked", pg.inner_text("#keys-desc") == real and "blur" not in blur("#keys-desc"), blur("#keys-desc") + " | " + pg.inner_text("#keys-desc")[:80])
+    pg.click('#vt-sub button[data-go="metal"]'); pg.wait_for_timeout(400)   # the other wallet's wording is taken on Shares and metal
+    check("an xpub vault is offered a way to take its other wallet's wording", pg.locator("#s-metal.on").count() == 1 and pg.locator("#vs-rewrite").is_visible())
     pg.fill("#vs-rewrite-in", real); pg.click("#vs-rewrite-go"); pg.wait_for_timeout(400)
     check("which goes to the app to be checked as the same wallet before it replaces anything", pg.evaluate("__rewrite.text") == real and pg.evaluate("__rewrite.name") == "seedsigner demo")
-    check("Vault settings does not offer a card drill for a vault with no cards, and says how to check it instead",
-          not pg.locator("#vs-drill").is_visible() and "load its seed words and confirm it shows the fingerprint" in pg.inner_text("#vs-drill-what"))
+    pg.click('#vt-sub button[data-go="backup"]'); pg.wait_for_timeout(400)   # the drill is on Backup
+    check("Backup does not offer a card drill for a vault with no cards, and says how to check it instead",
+          pg.locator("#vs-drill-what").is_visible() and not pg.locator("#vs-drill").is_visible() and "load its seed words and confirm it shows the fingerprint" in pg.inner_text("#vs-drill-what"))
     pg.evaluate("vault = store.vaults[0]; show('home')"); pg.wait_for_timeout(400)
     check("and a card vault is untouched by all of this: its Send still builds", (pg.evaluate("show('send')") or True) and not pg.locator("#build-btn").is_disabled() and not pg.locator("#ext-send").is_visible())
     pg.evaluate("show('home')"); pg.wait_for_timeout(300)
@@ -651,9 +661,9 @@ with sync_playwright() as p:
     check("a deposit shows its cost: what it was worth as it arrived", "cost" in pg.inner_text("#tx-dl").lower() and "worth as it arrived" in pg.inner_text("#tx-dl"), pg.inner_text("#tx-dl")[-200:])
     pg.evaluate("show('activity')"); pg.wait_for_timeout(900)
     check("Activity carries the realised figure under each spend it is known for", "realised +" in pg.inner_text("#act-all") or "realised \u2212" in pg.inner_text("#act-all"), pg.inner_text("#act-all")[:300])
-    pg.evaluate("show('settings')"); pg.wait_for_timeout(300)
+    pg.evaluate("show('settings')"); pg.wait_for_timeout(300); pg.click('#set-secs [data-sec="acct"]'); pg.wait_for_timeout(200)
     check("App settings: the method, defaulting to the coins actually spent, and says where each is accepted",
-          pg.input_value("#cost-method") == "utxo" and "ATO" in pg.inner_text("#cost-method-note"))
+          pg.locator("#cost-method").is_visible() and pg.input_value("#cost-method") == "utxo" and "ATO" in pg.inner_text("#cost-method-note"))
     pg.select_option("#cost-method", "average"); pg.wait_for_timeout(400)
     check("average cost is offered only for reference, and says plainly where it is NOT accepted",
           pg.evaluate("__method") == "average" and "NOT generally accepted" in pg.inner_text("#cost-method-note") and "warn" in (pg.get_attribute("#cost-method-note", "class") or ""))
@@ -754,10 +764,11 @@ with sync_playwright() as p:
           pg.evaluate("localStorage.setItem('a2k-coins-tab','off'); paintCoinsTab(); document.querySelector('#nav-coins').hidden") is True)
     pg.evaluate("localStorage.setItem('a2k-coins-tab','on'); paintCoinsTab()")
 
-    # ---- Vault settings, and the recovery drill ----
+    # ---- Vault settings, and the recovery drill (which is on Backup, under the Keys tab) ----
     pg.evaluate("show('vault')"); pg.wait_for_timeout(400)
     check("Vault settings says what this vault IS, and which network it is on",
           "2 of 3" in pg.inner_text("#vs-facts") and pg.inner_text("#vs-facts").count("key") >= 1 and "network" in pg.inner_text("#vs-facts").lower(), pg.inner_text("#vs-facts")[:160])
+    pg.click('#vt-tabs button[data-go="keys"]'); pg.wait_for_timeout(300); pg.click('#vt-sub button[data-go="backup"]'); pg.wait_for_timeout(400)
     check("a vault that has never been drilled says so, and says what that means",
           "never been drilled" in pg.inner_text("#vs-drill-when") and "believe rather than something you have seen" in pg.inner_text("#vs-drill-when"))
     check("and the drill promises to spend nothing", "Nothing is spent" in pg.inner_text("#vs-drill-what"))
@@ -778,7 +789,7 @@ with sync_playwright() as p:
           __import__("re").match(r"^\d{4}-\d{2}-\d{2} ", pg.evaluate("V.notes['vault:drill']")) is not None and "Last drill" in pg.inner_text("#vs-drill-when"), pg.evaluate("V.notes['vault:drill']"))
     check("a fresh drill counts as today and says when the next is due", "today" in pg.inner_text("#vs-drill-when") and "due in 90 days" in pg.inner_text("#vs-drill-when"), pg.inner_text("#vs-drill-when"))
     # ---- the reminder ----
-    pg.evaluate("V.notes['vault:drill'] = '2020-01-01 \u00b7 keys 11, 12'; paintDrillNudge.hidden = null; show('vault')"); pg.wait_for_timeout(300)
+    pg.evaluate("V.notes['vault:drill'] = '2020-01-01 \u00b7 keys 11, 12'; paintDrillNudge.hidden = null; show('backup')"); pg.wait_for_timeout(300)
     check("a drill long past its interval is called out as overdue, not merely reported",
           "past the 90 days" in pg.inner_text("#vs-drill-when") and "warn" in (pg.get_attribute("#vs-drill-when", "class") or ""), pg.inner_text("#vs-drill-when"))
     pg.evaluate("show('home')"); pg.wait_for_timeout(500)
@@ -790,27 +801,27 @@ with sync_playwright() as p:
     pg.evaluate("delete V.notes['vault:drill']; paintDrillNudge.hidden = null; paintDrillNudge()"); pg.wait_for_timeout(200)
     check("a vault that has NEVER been drilled is nudged too, in its own words",
           pg.locator("#drill-nudge").is_visible() and "never been proved recoverable" in pg.inner_text("#drill-nudge"))
-    pg.evaluate("show('settings')"); pg.wait_for_timeout(300)
+    pg.evaluate("show('security')"); pg.wait_for_timeout(300)   # the reminder's control is Security's now; Settings only points there
     check("the interval defaults to 90 days and can be changed, up to once a year or never",
-          pg.input_value("#drill-every") == "90" and [o.strip() for o in pg.locator("#drill-every option").all_inner_texts()] == ["every 30 days", "every 90 days", "every 6 months", "once a year", "never ask"])
-    pg.select_option("#drill-every", "0"); pg.wait_for_timeout(300)
+          pg.locator("#sec-drill-every").is_visible() and pg.input_value("#sec-drill-every") == "90" and [o.strip() for o in pg.locator("#sec-drill-every option").all_inner_texts()] == ["every 30 days", "every 90 days", "every 6 months", "once a year", "never ask"])
+    pg.select_option("#sec-drill-every", "0"); pg.wait_for_timeout(300)
     pg.evaluate("paintDrillNudge.hidden = null; show('home')"); pg.wait_for_timeout(400)
     check("asking never to be reminded is honoured", pg.evaluate("__drillDays") == 0 and not pg.locator("#drill-nudge").is_visible())
     pg.evaluate("window.__drillDays = 90; store.settings.drill_days = 90")
     # put the drill back as the checks below expect to find it: this block borrowed the record to test the reminder
     pg.evaluate("V.notes['vault:drill'] = new Date().toISOString().slice(0,10) + ' \u00b7 keys 11, 12'; paintDrillNudge.hidden = null")
-    pg.evaluate("show('vault')"); pg.wait_for_timeout(300)
+    pg.evaluate("show('backup')"); pg.wait_for_timeout(300)
     check("so the next time the screen is opened it says when it was last proved", "Last drill" in pg.inner_text("#vs-drill-when"))
     pg.evaluate("window.__cands[0].address = 'bc1qSOMETHINGELSE'; window.__cands[0].known_as = null")
     pg.click("#vs-drill"); pg.wait_for_timeout(600)
     check("a rebuild that does NOT derive this vault's address is a failure, however well it read the cards",
           "not this vault" in pg.inner_text("#vs-drill-out"), pg.inner_text("#vs-drill-out")[:160])
-    pg.locator("#s-vault").screenshot(path=str(out / "vault-settings.png"))
+    pg.locator("#s-backup").screenshot(path=str(out / "vault-settings.png"))
     pg.evaluate("show('home')"); pg.wait_for_timeout(300)
     check("labels live with the vault they belong to, on its Home", pg.locator("#s-home #labels-export").count() == 1 and pg.locator("#s-settings #labels-export").count() == 0)
     # ---- Settings ----
-    pg.evaluate("__state.fail = false; show('settings')"); pg.wait_for_timeout(300)
-    check("Settings: automatic names the currency and why", "Automatic: AUD" in pg.locator("#fiat-pick option").first.inner_text() and "region is AU" in pg.inner_text("#fiat-note"), pg.inner_text("#fiat-note"))
+    pg.evaluate("__state.fail = false; show('settings')"); pg.wait_for_timeout(300); pg.click('#set-secs [data-sec="acct"]'); pg.wait_for_timeout(200)
+    check("Settings: automatic names the currency and why", pg.locator("#fiat-pick").is_visible() and "Automatic: AUD" in pg.locator("#fiat-pick option").first.inner_text() and "region is AU" in pg.inner_text("#fiat-note"), pg.inner_text("#fiat-note"))
     pg.select_option("#fiat-pick", "EUR"); pg.wait_for_timeout(300); pg.evaluate("show('home')"); pg.wait_for_timeout(600)
     check("choosing EUR asks for EUR and draws euros", pg.evaluate("__state.asked.ccy") == "EUR" and ("€" in pg.inner_text("#activity") or "EUR" in pg.inner_text("#activity")), pg.inner_text("#activity")[:120])
     pg.evaluate("show('settings')"); pg.select_option("#fiat-pick", ""); pg.wait_for_timeout(300); pg.evaluate("show('home')"); pg.wait_for_timeout(600)
@@ -840,7 +851,11 @@ with sync_playwright() as p:
     # ---- a report of the whole vault ----
     # (the Settings checks above left the currency on None: back to Australian dollars, as this vault's owner uses)
     pg.evaluate("(async () => { __state.fiat = 'AUD'; store = await window.__TAURI__.core.invoke('store_get'); vault = store.vaults.find(v => v.name !== 'savings vault'); await sync(); show('home'); })()"); pg.wait_for_timeout(1500)
-    pg.click("#s-home [data-vault-report]"); pg.wait_for_timeout(900)
+    pg.evaluate("window.__report = null"); pg.click("#s-home [data-vault-report]"); pg.wait_for_timeout(900)
+    # a report is previewed before it is saved: the press opens the preview, and Save in it is what writes the PDF
+    check("the report opens as a preview first, titled with the vault's name, and nothing is saved yet",
+          pg.locator("#report-modal.on").count() == 1 and pg.evaluate("vault.name") in pg.inner_text("#report-title") and pg.evaluate("window.__report") is None, pg.inner_text("#report-title") if pg.locator("#report-modal.on").count() else "no preview")
+    pg.click("#report-save"); pg.wait_for_timeout(600)
     rp = pg.evaluate("window.__report") or {}
     flat = json.dumps(rp)
     heads = [b.get("text") for b in rp.get("blocks", []) if b.get("kind") == "heading"]
@@ -873,7 +888,9 @@ with sync_playwright() as p:
     pg.evaluate("window.__listeners['prices-filled']({ payload: 'some other vault' })"); pg.wait_for_timeout(300)
     check("and another vault's prices do not touch this screen", n("vault_activity") == a2 + 1)
     check("no page errors", not pg.errs, "; ".join(pg.errs)); pg.context.close()
-    pg = page(b, "en-AU", "Australia/Brisbane", net="signet"); 
+    pg = page(b, "en-AU", "Australia/Brisbane", net="signet")
+    try: pg.wait_for_function("window.__state.asked && (window.__nodeAsked || []).length", timeout=5000)   # the first read of a vault takes more round trips than it did
+    except Exception: pass
     check("a signet vault asks about the SIGNET server", 'signet' in pg.evaluate("window.__nodeAsked || []"))
     check("signet: dates and amounts, never a value", pg.evaluate("__state.asked.ccy") == "" and "+20,000 sats" in pg.inner_text("#activity") and "$" not in pg.inner_text("#s-home"))
     b.close()
