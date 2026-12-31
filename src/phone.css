@@ -141,3 +141,16 @@
   #back{margin-right:8px;padding-inline:10px}
   #problems{top:calc(10px + env(safe-area-inset-top))}
 }
+
+/* the profile-wide Activity list on a phone: label and amount on the first line, date and vault under them */
+@media (max-width:700px){
+  #aa-table tr{grid-template-columns:auto minmax(0,1fr) auto}
+  #aa-table td:nth-child(1){grid-column:1;grid-row:1 / span 3;align-self:start;padding-right:10px}
+  #aa-table td:nth-child(3){display:block;grid-column:2;grid-row:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #aa-table td.amt{grid-column:3;grid-row:1}
+  #aa-table td.when{grid-column:2;grid-row:2}
+  #aa-table td:nth-child(4){grid-column:3;grid-row:2;text-align:right;font-size:12.5px;color:var(--muted)}
+  #aa-table td:nth-child(6){grid-column:2 / -1;grid-row:3;font-size:13px}
+  #aa-table td[colspan]{grid-column:1 / -1}
+  .accfigs{grid-template-columns:1fr}
+}
