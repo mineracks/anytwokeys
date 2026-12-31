@@ -2138,6 +2138,7 @@ async function lossReport(sc) {
   const totalSats = rows.reduce((a, x) => a + x.r.sats, 0), known = rows.filter(x => x.r.cost !== null), totalCost = known.reduce((a, x) => a + x.r.cost, 0);
   const worthThen = rows.reduce((a, x) => a + (x.row.quote ? x.r.sats / 1e8 * x.row.quote.price : 0), 0), anyQuote = rows.some(x => x.row.quote);
   const blocks = [{ kind: 'facts', rows: [
+    ...((v) => v ? [['Report reference', v]] : [])((store.vaults.find(v => sc.names.includes(v.name) && (v.notes || {})['vault:loss-ref']) || { notes: {} }).notes['vault:loss-ref']),
     ['For', scopeWords(sc)],
     ['Prepared', dateOf(Math.floor(Date.now() / 1000))],
     ['Rows', `${sats(rows.length)} — ${sats(rows.filter(x => x.r.kind === 'stolen').length)} stolen, ${sats(rows.filter(x => x.r.kind === 'lost').length)} lost`],
@@ -5333,6 +5334,28 @@ function renderRecovery() {
 // report is saved, says what they leave out, and lists each payment that still lacks a figure. A figure with a part
 // missing is shown as "\u2026", never as a smaller number that looks finished.
 const accState = { who: 'all', year: null };
+// Stolen or lost, as one case: every payment marked that way for this owner, whatever the year, with what it had
+// cost, the reference the police or the exchange gave, and what is still to do. The figures are the ledger's.
+const LOSS_REF = 'vault:loss-ref';
+function paintLossCase(sc, y) {
+  const box = $('#acc-loss'), rows = lossRows(sc); box.hidden = !rows.length; if (!rows.length) return;
+  const ccy = fiatCcy(), day = (t) => t ? new Date(t * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : 'not dated yet';
+  const total = rows.reduce((a, x) => a + x.r.sats, 0), known = rows.filter(x => x.r.cost !== null), cost = known.reduce((a, x) => a + x.r.cost, 0);
+  const inYear = rows.filter(x => x.row.time >= y[1] && x.row.time <= y[2]).length;
+  const holder = store.vaults.find(v => sc.names.includes(v.name) && (v.notes || {})[LOSS_REF]) || store.vaults.find(v => v.name === rows[0].vault), ref = holder ? ((holder.notes || {})[LOSS_REF] || '') : '';
+  const bare = rows.filter(x => { const v = store.vaults.find(v => v.name === x.vault); return !((v && v.notes || {})['tx:' + x.id]); }).length;
+  const todo = [!ref ? 'Report it, and write the reference you are given below.' : '', bare ? `Write what happened on ${bare === 1 ? 'the payment' : 'each payment'} that has no note yet: when you noticed, and how.` : '', known.length < rows.length ? `${sats(rows.length - known.length)} ha${rows.length - known.length === 1 ? 's' : 've'} no cost recorded, so the loss cannot be totalled yet.` : ''].filter(Boolean);
+  box.innerHTML = `<div class="label">Stolen or lost</div>
+    <div style="font-size:14.5px"><b>${sats(rows.length)} payment${rows.length === 1 ? '' : 's'}, ${sats(total)} sats</b>${ccy && known.length ? `, which had cost ${known.length < rows.length ? 'at least ' : ''}${money(cost, ccy)}` : ''}. ${inYear === rows.length ? `All in ${esc(y[0])}.` : inYear ? `${sats(inYear)} in ${esc(y[0])}; the rest in other years.` : `None in ${esc(y[0])}; shown because the case is still open.`}</div>
+    <div id="acc-loss-rows" style="margin-top:8px">${rows.map((x, i) => `<div class="tp" style="display:flex;justify-content:space-between;gap:12px;align-items:baseline;padding:8px 0;border-top:1px solid var(--line)"><div style="min-width:0"><b>${esc(day(x.row.time))}</b> \u00b7 ${sats(x.r.sats)} sats ${x.r.kind === 'stolen' ? 'stolen' : 'lost'} from <b>${esc(x.vault)}</b><div class="muted" style="font-size:13px">${x.r.cost !== null && ccy ? 'had cost ' + money(x.r.cost, ccy) : 'cost not recorded'}${labelOfIn(x.vault, x.id) ? ' \u00b7 ' + esc(labelOfIn(x.vault, x.id)) : ''}</div></div><button type="button" class="btn small" data-loss-open="${i}">Open it</button></div>`).join('')}</div>
+    <div class="field" style="margin-top:10px"><div class="cap">Report reference (police, exchange or insurer)</div><div class="row" style="gap:8px;flex-wrap:wrap"><input id="acc-loss-ref" maxlength="200" value="${esc(ref)}" placeholder="None written yet" style="flex:1 1 260px;max-width:460px"><button type="button" class="btn small" id="acc-loss-ref-save">Save</button></div><div class="muted saved-line" id="acc-loss-said" role="status" aria-live="polite"></div></div>
+    ${todo.length ? `<div style="margin-top:8px;font-size:13.5px"><b>Still to do</b><ul style="margin:4px 0 0 18px;padding:0">${todo.map(t => `<li>${esc(t)}</li>`).join('')}</ul></div>` : '<div class="muted" style="margin-top:8px;font-size:13.5px">Nothing is missing from this case.</div>'}
+    <div class="row" style="margin-top:10px"><button type="button" class="btn small" data-loss-report ${sc.entity ? `data-scope="entity" data-id="${esc(sc.entity.id)}"` : sc.one ? `data-scope="vault" data-id="${esc(sc.one.name)}"` : 'data-scope="all"'}>Stolen and lost report</button></div>`;
+  $$('#acc-loss [data-loss-open]').forEach(b => { b.onclick = () => { const x = rows[+b.dataset.lossOpen]; openVault(x.vault, 'activity'); openTx(x.id); }; });
+  $('#acc-loss-ref-save').onclick = async () => { if (!holder) return;
+    try { store = await invoke('note_set', { name: holder.name, key: LOSS_REF, note: $('#acc-loss-ref').value.trim() }); $('#acc-loss-said').textContent = $('#acc-loss-ref').value.trim() ? 'Saved. It is printed on the report.' : 'Cleared.'; }
+    catch (e) { $('#acc-loss-said').textContent = `Not saved: ${e}`; } };
+}
 async function renderAccounting() {
   const me = (renderAccounting.seq = (renderAccounting.seq || 0) + 1), said = $('#acc-said');
   const ents = (store.entities || []).filter(e => vaultsOf(e.id).some(v => v.network === 'mainnet' && hasPrice(v)));
@@ -5342,7 +5365,7 @@ async function renderAccounting() {
   who.hidden = !ents.length;   // one choice is not a choice
   const ent = accState.who === 'all' ? null : entityOf(accState.who), base = ent ? scopeOfEntity(ent) : scopeOfAll();
   const sc = { ...base, names: base.names.filter(n => { const v = store.vaults.find(x => x.name === n); return v && v.network === 'mainnet'; }) };
-  const figs = $('#acc-figs'), todo = $('#acc-todo'), reps = $('#acc-reports'), ysel = $('#acc-year'), arr = $('#acc-arrived'); arr.hidden = true;
+  const figs = $('#acc-figs'), todo = $('#acc-todo'), reps = $('#acc-reports'), ysel = $('#acc-year'), arr = $('#acc-arrived'); arr.hidden = true; $('#acc-loss').hidden = true;
   if (!sc.names.length) { ysel.innerHTML = ''; ysel.disabled = true; said.textContent = ''; todo.hidden = reps.hidden = true;
     figs.innerHTML = `<div class="label">Gains and losses</div><div class="muted" style="font-size:14px">${store.vaults.length ? 'No vault on the main network is counted here, so there are no figures. Test-network vaults are never counted.' : 'Nothing is held here yet.'}</div>`; return; }
   if (sc.names.some(n => !txFacts[n])) figs.innerHTML = '<div class="label">Gains and losses</div><div class="muted" style="font-size:14px">Reading the vaults\u2026</div>';
@@ -5396,6 +5419,7 @@ async function renderAccounting() {
     row.querySelector('button').onclick = () => { openVault(d.vault, 'activity'); openTx(d.txid); }; list.appendChild(row); }
   reps.hidden = false;
   const attr = ent ? `data-scope="entity" data-id="${esc(ent.id)}"` : 'data-scope="all"';
+  paintLossCase(sc, y);
   reps.innerHTML = `<div class="label">Reports</div><div class="muted" style="font-size:13.5px">${missing.length ? `<span class="warn">${sats(missing.length)} to finish first:</span> a report saved now carries the gaps above.` : 'Ready: nothing is missing for this year.'}</div>
     <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn small" type="button" data-cgt-report ${attr}>Gains and losses report</button><button class="btn small" type="button" data-loss-report ${attr}>Stolen and lost report</button><button class="btn small" type="button" data-prov-report ${attr}>Who can link the coins</button><button class="btn small" type="button" id="acc-csv">This year as CSV</button></div><div class="muted saved-line" id="acc-csv-said" role="status"></div>`;
   $('#acc-csv').onclick = async () => {
