@@ -1028,6 +1028,6 @@ table.act td .memo{display:block;font-size:12px;line-height:1.3;max-width:380px;
 /* Settings: a section at a time, and a box to find a setting by its words */
 #set-head{display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin-bottom:18px}
 #set-find,#aa-find,#aa-bulk-label,#ak-find,#ct-find{padding:9px 12px;border:1px solid var(--line);border-radius:6px;background:var(--panel);color:var(--ink);font-family:var(--serif);font-size:14px}
-#set-secs{flex-wrap:wrap} #set-grid .card.sec-off{display:none}
+#set-secs{flex-wrap:wrap} #set-secs button{display:flex;flex-direction:column;align-items:flex-start;gap:1px;text-align:left;position:relative} #set-secs button small{font-family:var(--serif);font-weight:400;font-size:11.5px;color:var(--muted);white-space:nowrap} #set-secs .sec-mark{position:absolute;top:6px;right:6px;width:7px;height:7px;border-radius:50%;background:var(--no)} #set-grid .card.sec-off{display:none}
 
 .saved-line{font-size:13px;margin-top:6px}

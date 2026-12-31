@@ -7050,13 +7050,25 @@ async function paintCopies() {
     askTwice(b, `Bring back ${c.missing.join(', ')} from the copy of ${day(c.day)}? ${c.missing.length === 1 ? 'It is' : 'They are'} added to this profile as ${c.missing.length === 1 ? 'it was' : 'they were'} then. Nothing here is replaced.`, 'Yes, bring back', async () => {
       try { store = await invoke('store_backup_bring', { file: c.file, names: c.missing }); if (typeof renderTabs === 'function') renderTabs(); $('#copies-said').textContent = `Brought back: ${c.missing.join(', ')}. Open ${c.missing.length === 1 ? 'it' : 'each'} and refresh to read the balance.`; paintCopies(); } catch (e) { fail(e); } }); }
 }
+// One line under each section of Settings saying how it stands now, and whether it needs the person.
+function setSecState(id) {
+  const st = (store && store.settings) || {};
+  if (id === 'conn') return st.offline ? ['Working offline: nothing is contacted', true] : [`${netName()} \u00b7 ${st.custom ? 'your own servers' : 'the built-in servers'}`, false];
+  if (id === 'profile') { const stopped = typeof syncRemoval === 'function' && syncRemoval(), err = typeof syncPaint === 'function' && syncPaint.err;
+    return stopped ? ['Sync has stopped and needs an answer', true] : err ? ['The last sync did not go through', true] : typeof syncInfo !== 'undefined' && syncInfo && syncInfo.on ? [`Syncing \u00b7 last ${syncWhen(syncInfo.last)}`, false] : ['Kept on this device only', false]; }
+  if (id === 'lock') return lockInfo && lockInfo.sealed ? [lockInfo.idle_minutes ? `Locks after ${lockInfo.idle_minutes} minute${lockInfo.idle_minutes === 1 ? '' : 's'} idle` : 'Locks only when asked', false] : ['Not sealed on this device', false];
+  if (id === 'acct') return [`${fiatCcy() || 'No currency'} \u00b7 ${({ utxo: 'the coins actually spent', fifo: 'first in, first out', avg: 'average cost' })[st.cost_method || 'utxo'] || st.cost_method}`, !fiatCcy()];
+  if (id === 'show') return [({ auto: 'Follows this computer', light: 'Light', dark: 'Dark' })[themePref()] || '', false];
+  if (id === 'tools') return ['Engraving', false];
+  return ['v0.1 research build', false];
+}
 function paintSetSections() {
   const cards = $$('#set-grid .card').filter(c => !c.parentElement.closest('.card'));
   for (const c of cards) { const h = (c.querySelector('.label') || {}).textContent || ''; c.dataset.sec = (SET_SECS.find(s => s[2].includes(h.trim())) || ['about'])[0]; }
   const live = SET_SECS.filter(s => cards.some(c => c.dataset.sec === s[0] && !c.hidden));
   let cur = paintSetSections.cur; if (!live.some(s => s[0] === cur)) cur = paintSetSections.cur = live[0][0];
   const q = ($('#set-find').value || '').trim().toLowerCase(), box = $('#set-secs'); box.innerHTML = '';
-  for (const [id, label] of live) { const b = document.createElement('button'); b.type = 'button'; b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', !q && id === cur ? 'true' : 'false'); b.dataset.sec = id; b.textContent = label; b.onclick = () => { $('#set-find').value = ''; paintSetSections.cur = id; paintSetSections(); }; box.appendChild(b); }
+  for (const [id, label] of live) { const b = document.createElement('button'); b.type = 'button'; b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', !q && id === cur ? 'true' : 'false'); b.dataset.sec = id; const st = setSecState(id); b.innerHTML = `${esc(label)}${st[1] ? '<span class="sec-mark" aria-hidden="true"></span>' : ''}<small>${esc(st[0])}</small>`; if (st[1]) b.setAttribute('aria-label', `${label}: needs you. ${st[0]}`); b.onclick = () => { $('#set-find').value = ''; paintSetSections.cur = id; paintSetSections(); }; box.appendChild(b); }
   let shown = 0;
   for (const c of cards) { const on = q ? c.textContent.toLowerCase().includes(q) : c.dataset.sec === cur; c.classList.toggle('sec-off', !on); if (on && !c.hidden) shown++; }
   $('#set-none').hidden = !q || shown > 0; $('#set-none').textContent = `No setting mentions \u201c${q}\u201d.`;
