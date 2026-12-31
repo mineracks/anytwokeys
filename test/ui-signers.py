@@ -80,7 +80,9 @@ with sync_playwright() as p:
     check("a USB/Bluetooth device says the direct link comes later, and how to get its key meanwhile", "comes later" in t and "paste" in t and "Bluetooth" in t, t[:200])
     check("its Bluetooth is shown as the device's, not something the app does yet", pg.locator("#dev-one .chip:not(.on)").count() >= 1)
     pg.click("#dev-back"); pg.click("[data-dev=nitrokey3]"); pg.wait_for_timeout(100)
-    check("the Nitrokey is honest that it is not yet read", "Not yet" in pg.inner_text("#dev-one") and pg.locator("#dev-read").count() == 0)
+    # The Nitrokey 3 is read as a card now (proven 9 October 2026): no "Not yet", and still nothing to paste or read here.
+    t = pg.inner_text("#dev-one")
+    check("the Nitrokey says how it is read: plugged in, it appears on the setup screen by itself, and on which firmware that was proven", "Plug it in" in t and "appears on the setup screen by itself" in t and "proven on firmware" in t and "Not yet" not in t and pg.locator("#dev-read").count() == 0, t[:200])
     # every scanning screen offers the same camera picker: three cameras, as on Piers's desk
     pg.evaluate("""() => { const cv = document.createElement('canvas'); cv.width = 64; cv.height = 48; cv.getContext('2d').fillRect(0, 0, 64, 48);
       window.__asked = [];
@@ -313,9 +315,9 @@ with sync_playwright() as p:
     check("the second share rebuilds the recovery line and reads the vault", "2 of 3" in pg.inner_text("#restore-card") and "All 2 shares read" in pg.inner_text("#tab-scan .complete") and pg.evaluate("window.__parsed[window.__parsed.length - 1]").count("ur:envelope") == 2)
     pg.evaluate("window.__plate = null; stopCam()")
 
-    # ---- splitting a vault's recovery line into shares, in Vault settings ----
-    pg.evaluate("vault = store.vaults[0]; show('vault')"); pg.wait_for_timeout(500)
-    check("Vault settings offers to split the recovery line: 2 of 3 to begin with, and says what that means", pg.input_value("#vs-shares-k") == "2" and pg.input_value("#vs-shares-n") == "3" and "Up to 1 can be lost" in pg.inner_text("#vs-shares-note"), pg.inner_text("#vs-shares-note"))
+    # ---- splitting a vault's recovery line into shares, on Shares and metal (under Keys) ----
+    pg.evaluate("vault = store.vaults[0]; show('metal')"); pg.wait_for_timeout(500)
+    check("Shares and metal offers to split the recovery line: 2 of 3 to begin with, and says what that means", pg.input_value("#vs-shares-k") == "2" and pg.input_value("#vs-shares-n") == "3" and "Up to 1 can be lost" in pg.inner_text("#vs-shares-note"), pg.inner_text("#vs-shares-note"))
     pg.select_option("#vs-shares-n", "5"); pg.select_option("#vs-shares-k", "3"); pg.wait_for_timeout(100)
     check("3 of 5 says two can be lost", "Up to 2 can be lost" in pg.inner_text("#vs-shares-note"))
     pg.click("#vs-shares-go"); pg.wait_for_timeout(300)

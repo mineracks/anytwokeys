@@ -144,7 +144,7 @@ with sync_playwright() as p:
     check("three buttons quoting ONE rate are not three choices, and the note says so instead of pretending",
           "same rate for all three" in pg.inner_text("#fee-note") and "Choose Custom" in pg.inner_text("#fee-note"), pg.inner_text("#fee-note")[:140])
     pg.evaluate("window.__fees = null")
-    pg.evaluate("show('send')"); pg.click("#psbt-paste-toggle"); pg.fill("#psbt-text", "cHNidP8BAH0C"); pg.click("#psbt-load"); pg.wait_for_timeout(700)
+    pg.evaluate("show('send')"); pg.click("#psbt-card summary"); pg.click("#psbt-paste-toggle"); pg.fill("#psbt-text", "cHNidP8BAH0C"); pg.click("#psbt-load"); pg.wait_for_timeout(700)
     check("pasted PSBT goes to the backend and lands on the Sign screen", pg.evaluate("__state.imported && __state.imported.text") == "cHNidP8BAH0C" and pg.locator("#s-sign.on").count() == 1 and pg.inner_text("#cer-have") == "1")
     # ---- the drawn guide: one scene for the step you are on, for the key you hold ----
     pg.evaluate("__state.psbt = true; __state.ours = true; __state.signed = [0, 0, 0]; __state.cards = []; localStorage.removeItem('a2k-guide'); show('sign')"); pg.wait_for_timeout(2600)

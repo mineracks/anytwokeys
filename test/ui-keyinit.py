@@ -84,13 +84,13 @@ with sync_playwright() as p:
     pg.evaluate("window.__focus = true; window.dispatchEvent(new Event('focus'))"); pg.wait_for_timeout(100)
     check("and comes back with the window", pg.locator("#keyoffer").is_visible())
     pg.evaluate("show('settings')"); pg.wait_for_timeout(200); check("it follows the person to another screen", pg.locator("#keyoffer").is_visible())
-    pg.click("#ko-later"); pg.wait_for_timeout(2400)
+    pg.click("#keyoffer .ko-later"); pg.wait_for_timeout(2400)
     check("Not now puts it away, and the next poll does not bring it back", not pg.locator("#keyoffer").is_visible())
     pg.evaluate("NEW.gone = true"); pg.wait_for_timeout(2300); pg.evaluate("NEW.gone = false"); pg.wait_for_timeout(4400)
     check("unplugging and plugging the key in again offers it again", pg.locator("#keyoffer").is_visible())
 
     # ---- the walk ----
-    pg.click("#ko-go"); pg.wait_for_timeout(200)
+    pg.click("#keyoffer .ko-go"); pg.wait_for_timeout(200)
     t = body(pg)
     check("step 1 says what the key is, checks its firmware, and lists what is already on it as left alone", pg.locator("#keyinit").is_visible() and "firmware 5.7.1" in t and "No security advisory" in t and "2 accounts" in t and t.count("left alone") == 4 and "Nothing is erased" in t, t)
     pg.locator(".ki-card").screenshot(path=str(out / "1-meet.png"))
@@ -139,14 +139,14 @@ with sync_playwright() as p:
     pg.wait_for_timeout(2300); check("a key that is set up is not offered setup again", not pg.locator("#keyoffer").is_visible())
 
     # ---- a key that only looked new ----
-    pg = page(b, new=dict(user="777777", admin="88888888")); pg.click("#ko-go"); pg.click("[data-ki-go=pins]"); pg.click("[data-ki-go=record]"); pg.click("#ki-written"); pg.click("#ki-next")
+    pg = page(b, new=dict(user="777777", admin="88888888")); pg.click("#keyoffer .ko-go"); pg.click("[data-ki-go=pins]"); pg.click("[data-ki-go=record]"); pg.click("#ki-written"); pg.click("#ki-next")
     fill("493817", "493817", "60215934", "60215934"); pg.click("#ki-set"); pg.wait_for_timeout(250)
     check("a key whose PIN was already changed stops the walk, says how many tries are left, and changes nothing", "already has a PIN" in body(pg) and "2 remain" in body(pg) and pg.evaluate("NEW.user") == "777777" and pg.evaluate("NEW.atries") == 3, body(pg))
     pg.locator(".ki-card").screenshot(path=str(out / "stop-not-factory.png"))
     pg.click("#ki-end"); check("and closes", not pg.locator("#keyinit").is_visible())
 
     # ---- the cable pulled between the two PINs ----
-    pg = page(b, new=dict(fail_once=True)); pg.click("#ko-go"); pg.click("[data-ki-go=pins]"); pg.click("[data-ki-go=record]"); pg.click("#ki-written"); pg.click("#ki-next")
+    pg = page(b, new=dict(fail_once=True)); pg.click("#keyoffer .ko-go"); pg.click("[data-ki-go=pins]"); pg.click("[data-ki-go=record]"); pg.click("#ki-written"); pg.click("#ki-next")
     fill("493817", "493817", "60215934", "60215934"); pg.click("#ki-set"); pg.wait_for_timeout(300)
     check("a failure after the key PIN was set says so and keeps what was typed", "already set to the one you typed" in body(pg) and pg.input_value("#ki-a1") == "60215934" and pg.evaluate("document.querySelector('#ki-u1').readOnly"), body(pg))
     pg.click("#ki-set"); pg.wait_for_timeout(300)
@@ -155,7 +155,7 @@ with sync_playwright() as p:
     # ---- begun here, finished later ----
     pg = page(b, new=dict(user="493817", admin="60215934", otp=False), store=dict(key_begun=[31204477])); pg.wait_for_selector("#keyoffer:not([hidden])", timeout=5000)
     check("a key whose PINs were set here earlier is offered finishing, not setup", "Finish setting it up" in pg.inner_text("#keyoffer"), pg.inner_text("#keyoffer"))
-    pg.click("#ko-go"); pg.wait_for_timeout(150)
+    pg.click("#keyoffer .ko-go"); pg.wait_for_timeout(150)
     check("and is asked for its PINs, never for the factory ones", "Enter the PINs you set" in body(pg) and not called(pg, "card_init_pins"))
     pg.fill("#ki-ru", "493817"); pg.fill("#ki-ra", "60215934"); pg.click("#ki-check"); pg.wait_for_timeout(250)
     check("then carries on from the switches, with the one already off shown as off", "Two switches" in body(pg) and "Already off" in body(pg) and pg.locator("#ki-otp").is_disabled(), body(pg))
@@ -172,7 +172,7 @@ with sync_playwright() as p:
     other = dict(reader="Yubico YubiKey FIDO+CCID", serial=27446043, version="OpenPGP 3.4", pubkey=K[0], touch="FIXED", form=4, nfc=False, firmware="5.4.3")
     pg = page(b, cards=[other]); pg.evaluate("show('setup')"); pg.wait_for_timeout(2600)
     rows = pg.locator("#setup-now .enrol")
-    check("with two keys plugged in, New vault shows both and says to choose", rows.count() == 2 and "2 keys are plugged in" in pg.inner_text("#setup-now") and "31204477" in rows.nth(0).inner_text() and "27446043" in rows.nth(1).inner_text(), pg.inner_text("#setup-now"))
+    check("with two keys plugged in, New vault shows both and says to choose", rows.count() == 2 and "2 keys are here" in pg.inner_text("#setup-now") and "Choose the one to add next" in pg.inner_text("#setup-now") and "31204477" in rows.nth(0).inner_text() and "27446043" in rows.nth(1).inner_text(), pg.inner_text("#setup-now"))
     check("each is offered what suits it: the new one setup, the other its existing key under its own name", rows.nth(0).locator(".enrol-init").count() == 1 and rows.nth(1).locator(".use-btn").count() == 1 and rows.nth(1).locator(".enrol-name").input_value() == "laptop")
     pg.locator("#setup-now").screenshot(path=str(out / "setup-two-keys.png"))
     rows.nth(1).locator(".enrol-name").fill("desk"); pg.wait_for_timeout(2500)
@@ -183,13 +183,13 @@ with sync_playwright() as p:
     # ---- a key remembered as "begun" but reset since (factory PINs again) starts over, not at the read-back ----
     pg = page(b, store=dict(key_begun=[31204477])); pg.wait_for_selector("#keyoffer:not([hidden])", timeout=5000)
     check("the offer for a begun key says so", "not finished" in pg.inner_text("#keyoffer"))
-    pg.click("#ko-go"); pg.wait_for_timeout(400); t = body(pg)
+    pg.click("#keyoffer .ko-go"); pg.wait_for_timeout(400); t = body(pg)
     check("but a key that answers its factory PIN is taken as fresh: the walk starts from the first step and the memory is cleared", "A new" in t and "Set this key up" in t and pg.evaluate("__store.key_begun") == [] and "card_init_resume_check" in pg.evaluate("__calls"), t)
 
     # ---- don't ask again; and a PIN being typed elsewhere ----
-    pg = page(b); pg.click("#ko-never"); pg.wait_for_timeout(2400)
+    pg = page(b); pg.click("#keyoffer .ko-never"); pg.wait_for_timeout(2400)
     check("Don't ask again is remembered", pg.evaluate("__store.key_skip") == [31204477] and not pg.locator("#keyoffer").is_visible())
-    pg = page(b, new=dict(firmware="5.4.3")); pg.click("#ko-go"); pg.wait_for_timeout(150)
+    pg = page(b, new=dict(firmware="5.4.3")); pg.click("#keyoffer .ko-go"); pg.wait_for_timeout(150)
     check("an older firmware's advisory is shown before anything is set", "YSA-2024-03" in body(pg), body(pg)[:400]); pg.locator(".ki-card").screenshot(path=str(out / "1-meet-advisory.png"))
 
     # ---- a Nitrokey 3: known by what the card answered (its maker in the AID), never by the reader's name ----
@@ -197,7 +197,7 @@ with sync_playwright() as p:
     t = pg.inner_text("#keyoffer")
     check("a new Nitrokey 3 is offered setup under its own name, though macOS names its reader 8352 17074", "A new Nitrokey 3" in t and "YubiKey" not in t, t)
     check("and is drawn as a Nitrokey, not as a YubiKey shape", pg.locator("#keyoffer .ko-art .c-body").count() >= 1 and pg.locator("#keyoffer .ko-art circle[stroke='var(--gold)']").count() == 0)
-    pg.click("#ko-go"); pg.wait_for_timeout(200); t = body(pg)
+    pg.click("#keyoffer .ko-go"); pg.wait_for_timeout(200); t = body(pg)
     pg.wait_for_timeout(300); t = body(pg)
     check("its first step never calls it a YubiKey, reads its firmware over USB, and offers the newer release before any PIN is set", "Nitrokey 3" in t and "YubiKey" not in t and "Firmware 1.9.0; 1.9.1 is out" in t and "before the PINs are set" in t and pg.locator("#ki-fw-go").count() == 1 and "none on a Nitrokey" in t, t)
     check("the firmware check asked nothing of the network: the comparison is against the version built in", "nk_firmware" in pg.evaluate("__calls") and "nk_firmware_update" not in pg.evaluate("__calls"))
@@ -211,11 +211,11 @@ with sync_playwright() as p:
     check("back at the first step the key is on the newest release known, with nothing more offered", "the newest release known" in t and pg.locator("#ki-fw-go").count() == 0, t)
     # a failed update is said plainly, with a way back and a retry, and costs nothing
     pg = page(b, new=dict(reader="8352 17074", form=14, nfc=False, maker="nitrokey", device="nitrokey3", firmware="", otp=False, fw_fail=True)); pg.wait_for_selector("#keyoffer:not([hidden])", timeout=5000)
-    pg.click("#ko-go"); pg.wait_for_timeout(400); pg.click("#ki-fw-go"); pg.wait_for_timeout(900); t = body(pg)
+    pg.click("#keyoffer .ko-go"); pg.wait_for_timeout(400); pg.click("#ki-fw-go"); pg.wait_for_timeout(900); t = body(pg)
     check("an update that fails says why, that nothing is lost, and offers to try again", "did not go through" in t and "not touched in time" in t and "Nothing on the key is lost" in t and pg.locator("#ki-fw-retry").count() == 1, t)
     pg.click("[data-ki-go=meet]"); pg.wait_for_timeout(400); t = body(pg)
     check("Back returns to the first step with the offer still there", "1.9.1 is out" in t, t)
-    pg = page(b, new=dict(reader="8352 17074", form=14, nfc=False, maker="nitrokey", device="nitrokey3", firmware="", otp=False)); pg.wait_for_selector("#keyoffer:not([hidden])", timeout=5000); pg.click("#ko-go"); pg.wait_for_timeout(300)
+    pg = page(b, new=dict(reader="8352 17074", form=14, nfc=False, maker="nitrokey", device="nitrokey3", firmware="", otp=False)); pg.wait_for_selector("#keyoffer:not([hidden])", timeout=5000); pg.click("#keyoffer .ko-go"); pg.wait_for_timeout(300)
     # every step's picture is the Nitrokey's own: no gold contact anywhere in the walk
     gold, rings = 0, 0
     for step, prep in (("set", ""), ("readback", ""), ("key", "ki.phase='touch'; kiPaint()"), ("firmware", "ki.fw={phase:'touch',pct:10,text:'t'}; kiPaint()"), ("done", "")):
@@ -233,7 +233,7 @@ with sync_playwright() as p:
 
     # ---- a secret made outside the key: shown and confirmed written BEFORE the key is written; Entropia's 23 words ----
     pg = page(b, new=dict(user="493817", admin="60215934", utries=3, atries=3, sig=True, otp=False))
-    pg.wait_for_selector("#keyoffer:not([hidden])", timeout=5000); pg.click("#ko-go"); pg.wait_for_timeout(200)
+    pg.wait_for_selector("#keyoffer:not([hidden])", timeout=5000); pg.click("#keyoffer .ko-go"); pg.wait_for_timeout(200)
     pg.evaluate("ki.user = '493817'; ki.admin = '60215934'; kiGo('key')"); pg.wait_for_timeout(100); t = body(pg)
     check("the signing-key step is two cards, each with its own picture and claim, and says what making it outside costs", "One secret" in t and "Only in your key" in t and "A key. And a backup" in t and "existed outside the key once" in t and pg.locator(".ki-way").count() == 2 and pg.locator("#ki-make-out").count() == 1 and pg.locator(".ki-way svg").count() >= 4 and "your touch" in t, t)
     pg.locator(".ki-card").screenshot(path=str(out / "7-key-choice.png"))
@@ -253,7 +253,7 @@ with sync_playwright() as p:
     check("writing it in uses the very words shown, then proves the key with a touch, and the key is remembered as made outside", pg.evaluate("__args.card_init_key_from.source.kind") == "words" and "ready" in t and pg.evaluate("__store.key_ready[Object.keys(__store.key_ready)[0]].offkey") is True and "24 words on your page are its backup" in t, t)
     pg.locator(".ki-card").screenshot(path=str(out / "8-done-offkey.png"))
     # Entropia: 23 drawn words complete to 24 with a choice of eight
-    pg = page(b, new=dict(user="493817", admin="60215934", sig=True, otp=False)); pg.wait_for_selector("#keyoffer:not([hidden])", timeout=5000); pg.click("#ko-go"); pg.wait_for_timeout(200)
+    pg = page(b, new=dict(user="493817", admin="60215934", sig=True, otp=False)); pg.wait_for_selector("#keyoffer:not([hidden])", timeout=5000); pg.click("#keyoffer .ko-go"); pg.wait_for_timeout(200)
     pg.evaluate("ki.user = '493817'; ki.admin = '60215934'; kiGo('key')"); pg.click("#ki-make-out"); pg.wait_for_timeout(100)
     pg.click("[data-src=words]"); pg.wait_for_timeout(200)
     check("typing words uses the house grid: numbered hidden boxes with the list behind them, every BIP39 length, and a one-word-short switch for the tablets", pg.locator("#ki-seed .seed-grid input").count() == 24 and pg.locator("#ki-seed .seed-len .opt").count() == 5 and pg.locator("#ki-short").count() == 1 and pg.locator("#ki-src-text").count() == 0)
@@ -267,7 +267,7 @@ with sync_playwright() as p:
     pg.locator(".ki-card").screenshot(path=str(out / "7c-endings.png"))
     pg.click("[data-ending=art]"); pg.wait_for_timeout(700); t = body(pg)
     check("with the ending chosen the typed words are taken as the key, and are not shown again", "The words you typed carry this key" in t and pg.locator(".ki-words").count() == 0 and not pg.locator("#ki-write").is_disabled(), t)
-    pg = page(b, new=dict(user="493817", admin="60215934", sig=True, otp=False)); pg.wait_for_selector("#keyoffer:not([hidden])", timeout=5000); pg.click("#ko-go"); pg.wait_for_timeout(200)
+    pg = page(b, new=dict(user="493817", admin="60215934", sig=True, otp=False)); pg.wait_for_selector("#keyoffer:not([hidden])", timeout=5000); pg.click("#keyoffer .ko-go"); pg.wait_for_timeout(200)
     pg.evaluate("ki.user = '493817'; ki.admin = '60215934'; kiGo('key')"); pg.click("#ki-make-out"); pg.click("[data-src=dice]"); pg.wait_for_timeout(100)
     check("dice get a pad: six faces, a delete, the rolls shown in tens and counted against 99", pg.locator("#ki-dice .dice-key").count() == 7 and "0 of 99" in pg.inner_text("#ki-dice-count") and pg.locator("#ki-src-text").count() == 0)
     for i in range(42): pg.click(f"#ki-dice .dice-key[data-roll='{i % 6 + 1}']")
@@ -286,8 +286,9 @@ with sync_playwright() as p:
     pg.evaluate("vault = store.vaults[0]; renderVaultSettings()"); pg.wait_for_timeout(200); t = pg.inner_text("#vs-backup")
     check("Vault settings shows each card key's backup state: made outside (words) or inside (no copy)", "laptop" in t and "outside" in t and "words are its backup" in t and "off-site" in t and "no copy exists" in t and pg.locator("#vs-backup .bk-open").count() == 1, t)
     check("every screen still sits inside the content column: no section has fallen out of it", pg.evaluate("[...document.querySelectorAll('section.screen')].every(s => s.parentElement.classList.contains('content'))") and pg.evaluate("document.querySelectorAll('section.screen').length") >= 20, pg.evaluate("[...document.querySelectorAll('section.screen')].filter(s => !s.parentElement.classList.contains('content')).map(s => s.id).join(',')"))
-    check("the Backup card lives on the vault's own Backup screen, with the recovery line, the drill, and shares and metal beside it", pg.locator("#s-backup #vs-backup").count() == 1 and pg.locator("#s-backup #keys-desc").count() == 1 and pg.locator("#s-backup #vs-drill").count() == 1 and pg.locator("#s-backup #vs-shares-metal").count() == 1 and pg.locator(".nav[data-go=backup]").count() == 1 and pg.locator("#s-keys [data-go=backup]").count() == 1 and pg.locator("#s-vault #vs-backup").count() == 0)
-    pg.evaluate("show('backup'); $('#vs-backup .bk-open').click()"); pg.wait_for_timeout(150); t = pg.inner_text("#vs-backup")
+    pg.evaluate("show('backup')"); pg.wait_for_timeout(150)
+    check("the Backup card lives on the vault's own Backup screen, with the recovery line and the drill, and shares and metal on the page beside it", pg.locator("#s-backup #vs-backup").count() == 1 and pg.locator("#s-backup #keys-desc").count() == 1 and pg.locator("#s-backup #vs-drill").count() == 1 and pg.locator("#s-metal #vs-shares-metal").count() == 1 and pg.locator("#vt-sub [data-go=backup][aria-current=page]").count() == 1 and pg.locator("#vt-sub [data-go=metal]").is_visible() and pg.locator(".nav[data-go=backup]").count() == 1 and pg.locator(".nav[data-go=metal]").count() == 1 and pg.locator("#s-keys [data-go=backup]").count() == 1 and pg.locator("#s-vault #vs-backup").count() == 0)
+    pg.evaluate("$('#vs-backup .bk-open').click()"); pg.wait_for_timeout(150); t = pg.inner_text("#vs-backup")
     offered = pg.evaluate("[...$('#vs-backup .bk-card').options].map(o => o.textContent)")
     check("writing to a spare asks for the words, the other card (only ones with an empty slot are offered) and its admin PIN, and offers metal for the words", "checked against this key" in t and any("serial 99" in o for o in offered) and not any("27446043" in o for o in offered) and pg.locator("#vs-backup .bk-admin").count() == 1 and pg.locator("#vs-backup .bk-metal").count() == 1, f"{t} offered={offered}")
     pg.locator("#vs-backup").screenshot(path=str(out / "vs-backup.png"))

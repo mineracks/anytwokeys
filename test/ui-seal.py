@@ -30,7 +30,7 @@ const H = { vault_rename: (a) => { window.__renamed = a.keyNames[1]; const st = 
 };
 window.__TAURI__ = { core: { invoke: async (cmd, args) => { __calls.push(cmd); if (!H[cmd]) throw 'unmocked: ' + cmd; return H[cmd](args || {}); } }, event: { listen: async () => () => {} } };
 """
-card = lambda i: dict(reader=f"Yubico YubiKey {i}", serial=vault["keys"][i]["serial"], version="OpenPGP 3.4", pubkey=K[i], touch="FIXED")
+card = lambda i: dict(reader=f"Yubico YubiKey {i}", serial=vault["keys"][i]["serial"], version="OpenPGP 3.4", pubkey=K[i], touch="FIXED", form=3)
 fails = []
 def check(name, ok, detail=""):
     print(("ok   " if ok else "FAIL ") + name + (f" — {detail}" if detail and not ok else "")); 
@@ -57,12 +57,15 @@ with sync_playwright() as p:
     check("wrong PIN is reported", "wrong PIN" in pg.locator("#toast").inner_text(), pg.locator("#toast").inner_text())
     pg.fill("#keys-list [data-seal-upin]", "123456"); pg.fill("#keys-list [data-seal-pin]", "12345678"); pg.click("[data-seal-go]"); pg.wait_for_timeout(500)
     # the store was just re-read, so `vault` is a fresh object that has not fetched its recovery line
+    # (the recovery line moved from Keys to the Backup page)
+    pg.evaluate("show('backup')"); pg.wait_for_timeout(500)
     pg.evaluate("vault._recovery = undefined"); pg.locator("#desc-reveal").scroll_into_view_if_needed(); pg.click("#desc-reveal"); pg.wait_for_timeout(400)
     shown_ = pg.evaluate("document.querySelector('#keys-desc').textContent")
     check("Reveal straight after a seal shows the line, never an empty box", shown_.startswith("wsh(sortedmulti(2,0337") and pg.get_attribute("#desc-wrap", "data-hidden") == "0", repr(shown_[:40]))
     pg.click("#desc-hide")
     pg.evaluate("vault._recovery = undefined; window.__copied = null; navigator.clipboard.writeText = async (x) => { window.__copied = x; }"); pg.click("#copy-desc"); pg.wait_for_timeout(400)
     check("Copy descriptor on a fresh vault object copies the FULL line, chain code included, never the bare descriptor", (pg.evaluate("window.__copied") or "").endswith("cc=" + "ab" * 32), repr((pg.evaluate("window.__copied") or "")[-30:]))
+    pg.evaluate("show('keys')"); pg.wait_for_timeout(500)
     check("both PINs reach the backend", pg.evaluate("__state.lastWrite.pin") == "123456" and pg.evaluate("__state.lastWrite.adminPin") == "12345678")
     check("the row's seal slot turns to sealed, its PIN field gone", "PIN-locked" in rows.nth(0).locator(".kseal").inner_text() and rows.nth(0).locator("[data-seal-pin]").count() == 0)
     check("note counts 1 of 3", "1 of 3" in pg.inner_text("#seal-note"), pg.inner_text("#seal-note"))
@@ -71,16 +74,19 @@ with sync_playwright() as p:
     check("rows sit inside the card at sane heights", all(40 <= bx["height"] <= 110 and bx["x"] >= cardbox["x"] and bx["x"] + bx["width"] <= cardbox["x"] + cardbox["width"] + 1 for bx in boxes), str(boxes))
     pg.screenshot(path=str(out / "keys-seal.png"), full_page=True)
     check("ONE list: a row per key, no second or third card repeating them", pg.locator("#s-keys .keyrow").count() == 3 and pg.locator("#seal-list").count() == 0 and "Plugged in now" not in pg.inner_text("#s-keys"))
+    def life():
+        pg.evaluate("() => { const d = document.querySelector('#key-life details'); if (d && !d.open) d.querySelector('summary').click(); }")
+        return pg.inner_text("#key-life")
     r0 = rows.nth(0).inner_text()
     check("the plugged-in key's row says what it is, that it is in, and that it is sealed", "YubiKey" in r0 and "plugged in" in r0 and "sealed" in r0 and "firmware" not in rows.nth(1).inner_text(), r0)
     # ---- what a key can honestly be said to know about itself ----
     check("the screen says plainly that a key carries NO end-of-life or warranty date, rather than leaving a gap",
-          "does" in pg.inner_text("#key-life") and "not" in pg.inner_text("#key-life") and "warranty" in pg.inner_text("#key-life") and "guessed one would be worse than nothing" in pg.inner_text("#key-life"), pg.inner_text("#key-life")[:200])
+          "does" in life() and "not" in life() and "warranty" in life() and "guessed one would be worse than nothing" in life(), life()[:200])
     check("and that Yubico retires a product LINE, not your key, with no date set in advance",
-          "product line" in pg.inner_text("#key-life") and "six months" in pg.inner_text("#key-life") and "no date in advance" in pg.inner_text("#key-life"))
+          "product line" in life() and "six months" in life() and "no date in advance" in life())
     check("the firmware check is done HERE, and says why nothing is asked of anyone",
-          "on this computer" in pg.inner_text("#key-life") and "which keys guard this vault" in pg.inner_text("#key-life"))
-    check("it dates what it knows, so an old build cannot imply it knows today's advisories", "2026" in pg.inner_text("#key-life"))
+          "on this computer" in life() and "which keys guard this vault" in life())
+    check("it dates what it knows, so an old build cannot imply it knows today's advisories", "2026" in life())
     pg.evaluate("__state.cards[0].firmware = '5.4.3'; renderKeys(true)"); pg.wait_for_timeout(400)
     check("a key on firmware before 5.7.0 is told about YSA-2024-03, by name, on its own row",
           "YSA-2024-03" in pg.inner_text("#keys-list") and "5.7.0 and newer are not affected" in pg.inner_text("#keys-list"), pg.inner_text("#keys-list")[:200])
@@ -90,7 +96,7 @@ with sync_playwright() as p:
           "enough of the others to sign" in pg.inner_text("#keys-list"))
     pg.evaluate("__state.cards[0].firmware = '5.7.1'; renderKeys(true)"); pg.wait_for_timeout(400)
     check("a key on 5.7.0 or newer is told nothing, because nothing is known against it",
-          "YSA-2024-03" not in pg.inner_text("#keys-list") and "Nothing known stands against" in pg.inner_text("#key-life"))
+          "YSA-2024-03" not in pg.inner_text("#keys-list") and "Nothing known stands against" in life())
     check("the version test is a real comparison, not a string match", pg.evaluate("[verLt('5.10.0','5.7.0'), verLt('5.7','5.7.0'), verLt('5.6.9','5.7.0'), verLt('','5.7.0')]") == [False, False, True, True])
     pg.evaluate("window.__keyFirst = { [__state.cards[0].pubkey]: Math.floor(Date.now()/1000) - 400*86400 }; store.key_first = window.__keyFirst; renderKeys(true)"); pg.wait_for_timeout(400)
     # ---- a device that is plugged in and is NOT a key: named, and why it will not do ----
@@ -115,7 +121,7 @@ with sync_playwright() as p:
           "YSA-2024-03" in rows.nth(1).inner_text())
     pg.evaluate("window.__keyFw = Object.fromEntries(vault.keys.map(k => [k.pubkey, '5.4.3'])); store.key_fw = window.__keyFw; __state.cards.forEach(c => c.firmware = '5.4.3'); renderKeys(true)"); pg.wait_for_timeout(400)
     check("when EVERY key is on affected firmware it says so, and says what that takes away from a vault of several keys",
-          "All " in pg.inner_text("#key-life") and "every one of them has the same weakness" in pg.inner_text("#key-life") and "comfort is gone" in pg.inner_text("#key-life"), pg.inner_text("#key-life")[-260:])
+          "All " in life() and "every one of them has the same weakness" in life() and "comfort is gone" in life(), life()[-260:])
     pg.evaluate("window.__keyFw = {}; store.key_fw = {}; __state.cards.forEach(c => c.firmware = '5.7.1'); renderKeys(true)"); pg.wait_for_timeout(400)
     check("the nearest thing to an age it can claim is when this computer first saw the key, shown as that and no more",
           "known to this computer since" in pg.inner_text("#keys-list") and "400 days" in pg.inner_text("#keys-list"), pg.inner_text("#keys-list")[:220])
@@ -131,9 +137,10 @@ with sync_playwright() as p:
     pg.click("#keys-list [data-edit-idx='1']"); pg.keyboard.type("spare"); pg.keyboard.press("Enter"); pg.wait_for_timeout(300)
     check("renaming from the pencil still works with PIN fields in the list", pg.evaluate("window.__renamed") == "spare" or "spare" in pg.inner_text("#keys-list"), pg.inner_text("#keys-list")[:120])
     pg.evaluate("__state.cards = __state.cards.concat([{ reader: 'z', serial: 999, version: 'OpenPGP 3.4', pubkey: '02' + 'cd'.repeat(32), touch: 'FIXED', form: 1, nfc: true, firmware: '5.7.1' }])"); pg.wait_for_timeout(2600)
-    check("a key that is not this vault's is named once, under the list", "Also plugged in: YubiKey 5 NFC · serial 999" in pg.inner_text("#keys-now") and pg.locator("#s-keys .keyrow").count() == 3, pg.inner_text("#keys-now"))
+    check("a key that is not this vault's is named once, under the list", "Also in a port or reader: YubiKey 5 NFC · serial 999" in pg.inner_text("#keys-now") and pg.locator("#s-keys .keyrow").count() == 3, pg.inner_text("#keys-now"))
     pg.locator("#s-keys .card").first.screenshot(path=str(out / "keys-one-list.png"))
     # ---- the recovery line is not on screen, nor in the page, until asked for ----
+    pg.evaluate("show('backup')"); pg.wait_for_timeout(500)   # the line is on the Backup page
     real = pg.evaluate("vault._recovery"); shown = pg.inner_text("#keys-desc") if pg.locator("#keys-desc").count() else ""
     dom = pg.evaluate("document.querySelector('#keys-desc').textContent")
     check("at rest: blurred, and what is in the page is a stand-in of the same shape, not the line", pg.get_attribute("#desc-wrap", "data-hidden") == "1" and dom != real and len(dom) == len(real) and real not in pg.content() and "blur" in pg.evaluate("getComputedStyle(document.querySelector('#keys-desc')).filter"), dom[:40])
@@ -145,20 +152,22 @@ with sync_playwright() as p:
     pg.evaluate("navigator.clipboard.writeText = async (x) => { window.__copied = x; }"); pg.click("#desc-copy"); pg.wait_for_timeout(200)
     check("it copies the REAL line and says so", pg.evaluate("window.__copied") == real and "copied" in pg.inner_text("#toast").lower() and "done" in pg.get_attribute("#desc-copy", "class"))
     pg.click("#desc-hide"); check("Hide it again: gone from the page", pg.evaluate("document.querySelector('#keys-desc').textContent") != real)
-    pg.click("#desc-reveal"); pg.evaluate("show('home')"); pg.evaluate("show('keys')"); pg.wait_for_timeout(400)
+    pg.click("#desc-reveal"); pg.evaluate("show('home')"); pg.evaluate("show('backup')"); pg.wait_for_timeout(400)
     check("leaving the screen hides it", pg.get_attribute("#desc-wrap", "data-hidden") == "1" and pg.evaluate("document.querySelector('#keys-desc').textContent") != real)
     pg.click("#desc-reveal"); pg.evaluate("window.dispatchEvent(new Event('blur'))"); check("so does switching to another app", pg.get_attribute("#desc-wrap", "data-hidden") == "1")
     # ---- a destructive button at the very bottom of the page, in a short window: the question must not sit on top of it ----
+    # (Forget moved to the vault's own settings page, as #vs-forget)
+    pg.evaluate("show('vault')"); pg.wait_for_timeout(400)
     pg.set_viewport_size(dict(width=1180, height=620)); pg.evaluate("window.confirm = () => false")
-    pg.locator("#forget-vault").scroll_into_view_if_needed(); pg.click("#forget-vault"); pg.wait_for_timeout(700)
-    hit = pg.evaluate("() => { const b = document.querySelector('#forget-vault'), r = b.getBoundingClientRect(); const e = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return { armed: b.textContent, onTop: e === b, inView: r.top >= 0 && r.bottom <= innerHeight, toast: /Forget/.test(document.querySelector('#toast').textContent) }; }")
+    pg.locator("#vs-forget").scroll_into_view_if_needed(); pg.click("#vs-forget"); pg.wait_for_timeout(700)
+    hit = pg.evaluate("() => { const b = document.querySelector('#vs-forget'), r = b.getBoundingClientRect(); const e = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return { armed: b.textContent, onTop: e === b, inView: r.top >= 0 && r.bottom <= innerHeight, toast: /Forget/.test(document.querySelector('#toast').textContent) }; }")
     check("Forget: first press arms it, and the armed button is in view with NOTHING on top of it", hit["armed"] == "Yes, forget it here" and hit["onTop"] and hit["inView"] and not hit["toast"], str(hit))
-    look = pg.evaluate("() => { const b = document.querySelector('#forget-vault'), s = getComputedStyle(b); return { color: s.color, bg: s.backgroundColor, text: b.innerText.trim() }; }")
+    look = pg.evaluate("() => { const b = document.querySelector('#vs-forget'), s = getComputedStyle(b); return { color: s.color, bg: s.backgroundColor, text: b.innerText.trim() }; }")
     check("the armed label can be READ: its colour is not its background", look["color"] != look["bg"] and look["color"] == "rgb(255, 255, 255)" and look["text"] == "Yes, forget it here", str(look))
-    pg.locator("#forget-vault").screenshot(path=str(out / "armed.png"))
+    pg.locator("#vs-forget").screenshot(path=str(out / "armed.png"))
     check("the question is written beside the button, with a way out", "Forget this vault on this computer?" in pg.inner_text(".asknote") and pg.locator(".asknote button").is_visible() and pg.evaluate("__forgot") == 0)
-    pg.click(".asknote button"); check("Keep it: disarmed, nothing forgotten", pg.inner_text("#forget-vault") != "Yes, forget it here" and pg.locator(".asknote").count() == 0 and pg.evaluate("__forgot") == 0)
-    pg.click("#forget-vault"); pg.wait_for_timeout(500); pg.click("#forget-vault"); pg.wait_for_timeout(400)
+    pg.click(".asknote button"); check("Keep it: disarmed, nothing forgotten", pg.inner_text("#vs-forget") != "Yes, forget it here" and pg.locator(".asknote").count() == 0 and pg.evaluate("__forgot") == 0)
+    pg.click("#vs-forget"); pg.wait_for_timeout(500); pg.click("#vs-forget"); pg.wait_for_timeout(400)
     check("second press forgets", pg.evaluate("__forgot") == 1)
     check("no page errors on Keys", not errs, "; ".join(errs))
     # ---- Restore: one port, two cards in turn ----

@@ -4143,7 +4143,8 @@ $('#send-change').onclick = async () => {
 // What to check a payment against depends on the key about to sign: a security key has no screen, so this window
 // is the only place the payment is shown; a signing device shows it itself, and its screen is the one to believe.
 function signCheck(kind) {
-  const el = $('#sign-check'); el.hidden = !kind;
+  // Its room is kept while there is nothing to say, so the heading below does not jump when a key goes in.
+  const el = $('#sign-check'); el.hidden = false; el.style.visibility = kind ? '' : 'hidden'; el.setAttribute('aria-hidden', kind ? 'false' : 'true'); if (!kind) kind = 'screen';
   el.innerHTML = kind === 'none' ? '<b>This key has no screen.</b> The details above are the only check there is: read the address in full, and the amount, before you sign.'
     : kind === 'screen' ? '<b>This device has a screen.</b> Check the address and the amount on the device itself. If it shows something different from this window, believe the device and do not approve.' : '';
 }
@@ -7287,7 +7288,8 @@ function paintSetSections() {
   let shown = 0;
   for (const c of cards) { const on = q ? c.textContent.toLowerCase().includes(q) : c.dataset.sec === cur; c.classList.toggle('sec-off', !on); if (on && !c.hidden) shown++; }
   // a column with nothing to show gives its room to the other, so a section never opens half empty
-  for (const col of $('#set-grid').children) { if (col.classList.contains('card')) continue; const any = [...col.querySelectorAll('.card')].some(c => !c.parentElement.closest('.card') && !c.hidden && !c.classList.contains('sec-off')); col.style.display = any ? '' : 'none'; col.style.gridColumn = ''; }
+  // a column is shown as 'flex', not '': its layout is its inline display, and clearing that loses the gap between its cards
+  for (const col of $('#set-grid').children) { if (col.classList.contains('card')) continue; const any = [...col.querySelectorAll('.card')].some(c => !c.parentElement.closest('.card') && !c.hidden && !c.classList.contains('sec-off')); col.style.display = any ? 'flex' : 'none'; col.style.gridColumn = ''; }
   { const cols = [...$('#set-grid').children].filter(c => c.style.display !== 'none'); if (cols.length === 1) cols[0].style.gridColumn = '1 / -1'; }
   $('#set-none').hidden = !q || shown > 0; $('#set-none').textContent = `No setting mentions \u201c${q}\u201d.`;
 }

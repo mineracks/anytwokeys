@@ -22,7 +22,7 @@ const H = {
   lock_settings: (a) => { if (a.touch !== undefined && a.touch !== null) S.touch = a.touch; if (a.idleMinutes !== undefined) S.idle_minutes = a.idleMinutes; if (a.withScreen !== undefined) S.with_screen = a.withScreen; return { ...S }; },
   lock_add_card: (a) => { S.cards.push({ pubkey: '%(k1)s', name: 'off-site', added: 1789900000 }); return { ...S }; },
   lock_remove_card: (a) => { S.cards = S.cards.filter(c => c.pubkey !== a.pubkey); return { ...S }; },
-  cards_list: () => __cards, store_get: () => { locked(); return store(); }, device_locale: () => ({ locale: 'en_AU', currency: 'AUD' }),
+  cards_list: () => __cards, store_get: () => { locked(); return store(); }, device_locale: () => ({ locale: 'en_AU', currency: 'AUD' }), platform: () => 'macos',
   node_status: () => ({ electrum: 'x', height: 1, ms: 5, own: true }), key_form_seen: () => store(), vault_key_seen: () => store(),
   vault_sync: () => { locked(); return { coins: [], balance: 0, height: 1, rotating: false, receive: 'bc1qexample', receive_index: 0, next_change: 0, history: [] }; },
   vault_activity: () => ({ rows: [], now: null, ccy: 'AUD' }), labels_status: () => ({}), labels_sync: () => ({}), seal_status: () => ({ cards: [], sealed: [] }), spend_status: () => null, spend_ceremony: () => null,
@@ -58,8 +58,8 @@ with sync_playwright() as p:
     pg.fill("#lock-keys input", "123456"); pg.keyboard.press("Enter"); pg.wait_for_timeout(900)
     check("the right PIN, with Enter, opens the app on the vault", not pg.locator("#lock").is_visible() and pg.evaluate("__args.lock_open_card.reader") == "Yubico YubiKey 0" and "SECRET VAULT NAME" in pg.inner_text(".side"))
     # ---- App settings › Lock ----
-    pg.evaluate("show('settings')"); pg.wait_for_timeout(2400)
-    check("Lock says where the key is and which keys open the app", "Keychain" in pg.inner_text("#lock-state") and "one of your keys" in pg.inner_text("#lock-state") and "laptop" in pg.inner_text("#lock-slots"))
+    pg.evaluate("show('settings')"); pg.wait_for_timeout(300); pg.click("#set-secs [data-sec='lock']"); pg.wait_for_timeout(2400)   # Lock is a section of Settings now
+    check("Lock says where the key is and which keys open the app", "keychain" in pg.inner_text("#lock-state") and "one of your keys" in pg.inner_text("#lock-state") and "laptop" in pg.inner_text("#lock-slots"))
     check("the other plugged-in key is offered, with its vault name", "off-site" in pg.inner_text("#lock-slots form") and pg.locator("#lock-slots form input").count() == 1)
     pg.locator("#lock-card").screenshot(path=str(out / "lock-settings.png"))
     pg.click("#lock-touch"); pg.wait_for_timeout(200); check("the Touch ID switch turns off", pg.evaluate("__args.lock_settings.touch") is False and pg.get_attribute("#lock-touch", "aria-checked") == "false")
@@ -76,7 +76,7 @@ with sync_playwright() as p:
     # ---- the first run of a build that seals ----
     pg3 = page(b, status=dict(sealed=False, unlocked=False, finished=False, cards=[]))
     check("first run: the files are sealed without a lock screen, and the app says so and what to do next", "lock_start" in pg3.evaluate("__calls") and not pg3.locator("#lock").is_visible() and "now encrypted" in pg3.inner_text("#notices") and "2 attachments" in pg3.inner_text("#notices") and "Add one of your keys" in pg3.inner_text("#notices"), pg3.inner_text("#notices"))
-    pg3.evaluate("show('settings')"); pg3.wait_for_timeout(300); check("and Lock warns while no key can open it", "No key of yours" in pg3.inner_text("#lock-state") and "warn" in pg3.get_attribute("#lock-state", "class"))
+    pg3.evaluate("show('settings')"); pg3.wait_for_timeout(300); pg3.click("#set-secs [data-sec='lock']"); pg3.wait_for_timeout(300); check("and Lock warns while no key can open it", "No key of yours" in pg3.inner_text("#lock-state") and "warn" in pg3.get_attribute("#lock-state", "class"))
     # ---- no keys added, Touch ID refused ----
     pg4 = page(b, macfails=True, status=dict(cards=[])); check("locked with no key added: says so plainly", "No key has been added yet" in pg4.inner_text("#lock-keys"))
     b.close()

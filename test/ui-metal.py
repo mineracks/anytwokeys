@@ -50,8 +50,8 @@ with sync_playwright() as p:
     try: b = p.webkit.launch()
     except Exception: b = p.chromium.launch()
     pg = mpage(b, port)
-    # ---- share plates from the vault's settings ----
-    pg.evaluate("renderVaultSettings.shown = null; show('vault')"); pg.wait_for_timeout(400)
+    # ---- share plates from the vault's Shares and metal page (under Keys, beside Backup) ----
+    pg.evaluate("show('backup')"); pg.wait_for_timeout(400); pg.locator("#vt-sub button", has_text="Shares and metal").click(); pg.wait_for_timeout(600)
     check("the shares block offers metal", pg.locator("#vs-shares-metal").is_visible())
     pg.click("#vs-shares-metal"); pg.wait_for_timeout(3500)
     check("the Metal panel opened", pg.locator("#metal").is_visible() and not pg.errs, "; ".join(pg.errs))
@@ -77,15 +77,15 @@ with sync_playwright() as p:
     pg.evaluate("window.__noEngraver = true"); pg.click("#metal-engraver #metal-again"); pg.wait_for_timeout(400)
     check("without an engraver the row says what to plug in, and nothing is enabled", "No engraver" in pg.inner_text("#metal-engraver") and pg.locator("#metal-trace").is_disabled())
     pg.evaluate("window.__noEngraver = false")
-    # ---- engrave anything, from settings ----
-    pg.evaluate("show('settings')"); pg.wait_for_timeout(300)
-    check("settings has the card", pg.locator("#any-card").is_visible())
+    # ---- engrave anything, from Security › Engraving ----
+    pg.evaluate("show('security')"); pg.wait_for_timeout(300); pg.locator("#vt-tabs button", has_text="Engraving").click(); pg.wait_for_timeout(400)
+    check("Security › Engraving has the card", pg.locator("#any-card").is_visible())
     pg.locator("#any-card").screenshot(path=str(out / "any-card.png")); pg.screenshot(path=str(out / "settings-screen.png"), full_page=True)
     pg.fill("#any-text", "family vault\nkeep dry"); pg.click("#any-size .vchip[data-pt='18']"); pg.click("#any-go"); pg.wait_for_timeout(1500)
     check("a two-line label laid out on an SH-02", pg.locator("#metal").is_visible() and "SH-02" in pg.inner_text("#metal-facts") and pg.locator("#metal-chips .vchip").count() == 1, pg.inner_text("#metal-facts"))
     pg.locator("#metal").screenshot(path=str(out / "metal-any.png"))
     # ---- an SVG drawing ----
-    pg.evaluate("show('settings')"); pg.wait_for_timeout(200)
+    pg.evaluate("show('engrave')"); pg.wait_for_timeout(200)
     pg.fill("#any-text", ""); pg.locator("#any-plate button[data-plate='2']").click()
     svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 60"><rect x="5" y="5" width="90" height="50"/><circle cx="50" cy="30" r="20"/><text>logo</text></svg>'
     pg.set_input_files("#any-svg input", dict(name="logo.svg", mimeType="image/svg+xml", buffer=svg.encode()))

@@ -6,6 +6,8 @@
 @media (max-width:700px){
   body{flex-direction:column}
   .divider{display:none}
+  /* a row of choices wraps onto a second line rather than run past the edge (Coins: Show has six) */
+  .seg{flex-wrap:wrap;max-width:100%}
   /* the sidebar, whole, as a drawer */
   .side{position:fixed;inset:0;z-index:60;width:auto;flex:none;transform:translateX(-102%);transition:transform .22s ease;padding:calc(18px + env(safe-area-inset-top)) 16px calc(18px + env(safe-area-inset-bottom));border-right:0}
   body.drawer .side{transform:none}

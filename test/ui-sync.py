@@ -51,10 +51,12 @@ def page(b, **cfg):
     pg.add_init_script(MOCK % dict(k0=K[0], k1=K[1], cfg=json.dumps(base)))
     pg.goto((src / "index.html").as_uri()); pg.wait_for_timeout(900); return pg
 called = lambda pg, cmd: cmd in pg.evaluate("__calls")
+def to_sync(pg):   # Sync is a section of Settings now: it is offered once the card has been painted, and chosen there
+    pg.evaluate("show('settings')"); pg.wait_for_selector("#set-secs [data-sec='sync']", timeout=6000); pg.click("#set-secs [data-sec='sync']")
 with sync_playwright() as p:
     b = p.webkit.launch()
     # ---- off: switch it on with a key ----
-    pg = page(b); pg.evaluate("show('settings')"); pg.wait_for_selector("#sync-card:not([hidden])", timeout=6000); pg.wait_for_timeout(2300)
+    pg = page(b); to_sync(pg); pg.wait_for_selector("#sync-card:not([hidden])", timeout=6000); pg.wait_for_timeout(2300)
     t = pg.inner_text("#sync-card")
     check("off, the card says the profile lives here only, what would travel and what never does", "this device only" in t and "Settings stay per device" in t and "nothing that can spend" in t and pg.locator("#sync-acts").is_hidden(), t)
     check("the plugged-in key is offered by its name in the vault, with a PIN field", "laptop" in pg.inner_text("#sync-slots form") and "Switch sync on" in pg.inner_text("#sync-slots form"))
@@ -76,11 +78,11 @@ with sync_playwright() as p:
     pg.evaluate("show('home'); window.__tick = { vaults: ['Household', 'Holiday fund'] }; syncTick()"); pg.wait_for_timeout(600)
     check("a vault made on another device appears in the sidebar without a restart", "Holiday fund" in pg.inner_text(".side") and pg.locator("#s-home.on").count() == 1, pg.inner_text(".side")[:300])
     pg.evaluate("show('settings'); window.__tick = { error: 'sync host: unreachable' }; syncTick()"); pg.wait_for_timeout(2600)
-    check("a failed try is said on the card, not thrown at the person", "did not go through" in pg.inner_text("#sync-state") and "unreachable" in pg.inner_text("#sync-state"), pg.inner_text("#sync-state"))
+    check("a failed try is said on the card, not thrown at the person", "did not go through" in pg.inner_text("#set-secs [data-sec='sync']") and "could not be reached" in pg.inner_text("#sync-state [role=alert]") and "sync host: unreachable" in pg.text_content("#sync-state details"), pg.inner_text("#set-secs [data-sec='sync']") + " // " + pg.inner_text("#sync-state"))   # the failure is put in words now; what was reported is folded under them
     pg.click("#sync-off"); pg.wait_for_timeout(150); check("stopping asks first", pg.evaluate("SYNC.on") and "stays on the host" in pg.inner_text("#sync-card"))
     pg.click("#sync-off"); pg.wait_for_timeout(400); check("and then stops on this device only", not pg.evaluate("SYNC.on") and "this device only" in pg.inner_text("#sync-state"))
     # ---- on already, a second key plugged in ----
-    pg = page(b, on=True, cards=[0, 1]); pg.evaluate("show('settings')"); pg.wait_for_selector("#sync-slots form", timeout=8000)
+    pg = page(b, on=True, cards=[0, 1]); to_sync(pg); pg.wait_for_selector("#sync-slots form", timeout=8000)
     check("a second key is offered to be added, the first is listed as enrolled", "off-site" in pg.inner_text("#sync-slots form") and "Add this key" in pg.inner_text("#sync-slots form") and "laptop" in pg.inner_text("#sync-slots .slot:not(.add)"))
     pg.fill("#sync-slots form input", "493817"); pg.keyboard.press("Enter"); pg.wait_for_timeout(500)
     check("and after its PIN both can bring the profile to a new device", pg.locator("#sync-slots .slot:not(.add)").count() == 2 and pg.evaluate("__args.sync_enable.reader") == "Yubico YubiKey 1")

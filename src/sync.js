@@ -140,7 +140,8 @@ async function syncArrived() {
   try { profilesView = await invoke('profiles_list'); if (profilesView && profilesView.current) { profile = profilesView.current; paintProfileChip(); if (typeof renderProfileCard === 'function' && $('#s-settings').classList.contains('on')) renderProfileCard(); } } catch {}
   if (typeof renderTabs === 'function') renderTabs();
   // a profile that was empty a moment ago now has vaults: leave the first-run screen for them
-  if (!$('#welcome').hidden && store.vaults.length) { rememberVault(vault); return show('home'); }
+  // (first run is now Add a holding inside the frame; the welcome screen is kept for the profiles that still show it)
+  if ((!$('#welcome').hidden || (!was && $('#s-add').classList.contains('on'))) && store.vaults.length) { rememberVault(vault); return show('home'); }
   const on = $('.screen.on'); if (!on || $('#shell').hidden) return;
   // a screen with work in progress is left as it is; the others are drawn again with what came
   const name = on.id.slice(2), typing = document.activeElement && /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName);
