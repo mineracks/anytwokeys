@@ -181,6 +181,9 @@ function show(name) {
   // only the ways IN to those screens — the sidebar and Home's own actions. A blanket [data-go] would also
   // un-hide buttons that are hidden for their own reasons elsewhere.
   for (const go of ['send', 'messages', 'keys']) $$(`.nav[data-go=${go}], #s-home [data-go=${go}]`).forEach(n => { n.hidden = watched; });
+  // Backup is about a vault's keys and its recovery line. A statement, a node or an exchange account has neither:
+  // what the app holds of it is its history, which is kept with the profile.
+  $$('.nav[data-go=backup]').forEach(n => { n.hidden = !!(vault && (vault.statement || vault.node || vault.exchange)); });
   // Receive is real for a watched wallet of one key — those addresses ARE its own — but means nothing for Muun or Spark
   $$('.nav[data-go=receive], #s-home [data-go=receive]').forEach(n => { n.hidden = !!(vault && (vault.muun || vault.spark || vault.liquid || vault.statement || vault.node || vault.exchange)); });
   const inVault = vault && !APP_LEVEL.has(name);
@@ -5994,6 +5997,7 @@ function renderSetup() {
         <div class="row"><button class="btn primary enrol-init"${id(i, 'enrol-init')} type="button">${r.begun ? 'Finish setting this key up' : 'Set this key up'}</button></div></div></div>`;
       return `<div class="enrol" data-serial="${c.serial}">${head}
         <div class="muted" style="font-size:13px">${r.has ? (r.ready ? `Set up here on ${date}: its PINs are yours, its signing key is made and its first signature was checked. Nothing more to do but add it.` : (isCard(c.form) ? 'This card already holds a signing key.' : 'This card already holds a signing key (touch ' + esc(c.touch) + ').') + ' Use it: the same card key can belong to any number of vaults.') : 'This key has PINs of its own already and no signing key: one will be made on it.'}</div>
+        ${r.has ? keyChecks(c, r) : ''}
         <div class="grid2"><div class="field"><div class="label">Name this key</div><input class="enrol-name"${id(i, 'enrol-name')} value="${esc(r.nameGuess)}">${r.known ? `<div class="muted" style="font-size:12.5px">Its name in ${esc(store.vaults.find(v => v.keys.includes(r.known)).name)}</div>` : ''}</div>${r.has ? '' : `<div class="field"><div class="label">Admin PIN</div><input class="enrol-admin"${id(i, 'enrol-admin')} type="password" autocomplete="off"></div>`}</div>
         ${r.has ? '' : '<div class="muted" style="font-size:13px">Enter the admin PIN this key was given. A touch will be needed for every signature from then on, which cannot be undone without wiping the key.</div>'}
         <div class="row">${r.has ? `<button class="btn primary use-btn"${id(i, 'use-btn')} type="button">Use this card’s key</button><button class="btn replace-btn"${id(i, 'replace-btn')} type="button" style="border-color:var(--no);color:var(--no)">Replace it with a new key…</button>` : `<button class="btn primary enrol-btn"${id(i, 'enrol-btn')} type="button">Generate key on card</button>`}</div></div></div>`; }).join('');
@@ -6028,6 +6032,22 @@ function deviceRow(k) {
   return `<div class="keyrow"><span class="devart">${d.svg}</span><div class="who"><div class="name"><span class="name-text">${esc(k.name)}</span></div><div class="muted" style="font-size:13px">${esc(d.name)} · fingerprint <span class="mono">${esc(m[1] || '?')}</span> · m/${esc(m[2] || '?')} · <span class="mono">${esc((m[3] || '').slice(0, 12))}…</span></div></div><div class="state ok"><i></i>added</div></div>`;
 }
 /// What the shape of the keys chosen so far means, said before the vault exists — warnings, never a block.
+// What is known about a key before it goes into a vault, said on its panel: nothing here stops it being added, but
+// the person adds it having seen it.
+function keyChecks(c, r) {
+  const out = [], adv = keyAdvisories(c);
+  if (adv.length) for (const a of adv) out.push(['warn', `Firmware ${esc(c.firmware || '')} is affected by a known advisory: ${esc(a.title)}. It can still be added; read the advisory on its key page first.`]);
+  else if (c.firmware) out.push(['ok', `No advisory known for firmware ${esc(c.firmware)} (checked on this computer against the list of ${esc(ADVISORIES_AS_OF)}).`]);
+  else out.push(['note', 'This key does not report a firmware version, so it cannot be checked against advisories.']);
+  if (r.ready) out.push(['ok', 'Set up in this app: its PINs were chosen here and its first signature was checked.']);
+  else out.push(['note', 'Not set up in this app, so its PINs and its first signature have not been checked here. It is checked when it first signs.']);
+  const others = store.vaults.filter(v => v.keys.some(k => k.pubkey === c.pubkey)).map(v => v.name);
+  if (others.length) out.push(['note', `Already a key of ${others.map(n => `<b>${esc(n)}</b>`).join(', ')}. One key may guard several vaults; losing it then weakens each of them at once.`]);
+  else out.push(['ok', 'Not a key of any other vault here.']);
+  if (setup.keys.some(k => k.pubkey && k.pubkey === c.pubkey)) out.push(['warn', 'This key is already in the vault being made. The same key twice counts once.']);
+  const mark = { ok: '<span class="ok" aria-hidden="true">✓</span>', warn: '<span class="warn" aria-hidden="true">!</span>', note: '<span class="muted" aria-hidden="true">·</span>' };
+  return `<ul class="keychecks" aria-label="What is known about this key">${out.map(([k, t]) => `<li class="${k === 'warn' ? 'warn' : ''}">${mark[k]}<span>${t}</span></li>`).join('')}</ul>`;
+}
 function setupWarnings() {
   const out = [], keys = setup.keys;
   // who made each key: an unknown signer counts as its own maker (it is at least not the same device as another)
@@ -6859,6 +6879,7 @@ function renderVaultSettings() {
     ['Made', vault.created ? new Date(vault.created * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' }) : '\u2014'],
   ].map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('');
   const def = store.settings.custom ? [store.settings.electrum, store.settings.explorer] : [$('#def-electrum').textContent, $('#def-explorer').textContent];
+  $('#vs-servers-card').hidden = !!(vault.statement || vault.node || vault.exchange || vault.spark);   // nothing of these is looked up on the chain
   $('#vs-servers').innerHTML = [['Electrum server', esc(def[0] || '\u2014')], ['Block explorer', esc(def[1] || '\u2014')], ['Gap limit', sats(store.settings.gap || 20) + ' addresses past the last one used']]
     .map(([k, v]) => `<dt>${k}</dt><dd class="mono" style="font-size:12.5px">${v}</dd>`).join('');
   // hidden until asked for, as on Keys: showing it here in full would undo the care taken there
