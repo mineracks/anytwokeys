@@ -161,7 +161,7 @@ function show(name) {
     show.last = now; $('#back').hidden = !trail.length; }
   if (show.keyWas && !show.keyHold) { const was = show.keyWas; show.keyWas = null;
     if (APP_LEVEL.has(name) && was.name) vault = store.vaults.find(v => v.name === was.name) || vault; }
-  if (name !== 'sign') { renderSign.sent = null; renderSign.failed = ''; }
+  if (name !== 'sign') { renderSign.sent = null; renderSign.failed = ''; renderSign.signFail = null; }
   if (name !== 'restore' && $('#s-restore').classList.contains('on')) { seedClear(); if (sparkSelected || sparkBusy) sparkCancel().catch(() => {}); }
   // Restore entered from anywhere else starts clean: what the last restore read is not the next one's problem
   if (name === 'restore' && !$('#s-restore').classList.contains('on')) { restoreFresh(); if (!addGo.pending) restoreTabsShow(null); }
@@ -2283,6 +2283,11 @@ function reportPdf(args) {
       : b.kind === 'chart' ? `<div class="muted" style="font-size:13px;border:1px dashed var(--line);border-radius:6px;padding:10px 12px;margin:8px 0">Chart: ${esc((b.chart && b.chart.title) || 'over time')}${b.chart ? `, ${esc(b.chart.from_label || '')} to ${esc(b.chart.to_label || '')}` : ''}. Drawn in the PDF.</div>` : '').join('');
     const end = () => { m.classList.remove('on'); document.removeEventListener('keydown', key, true); $('#report-save').disabled = false; if (was && was.focus) try { was.focus(); } catch {} };
     const key = (e) => { if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); end(); stop('cancelled'); } };
+    $('#report-said').textContent = '';
+    $('#report-csv').onclick = async () => {
+      const q = (t) => '"' + String(t == null ? '' : t).replace(/"/g, '""') + '"', out = ['section,item,value']; let sec = '';
+      for (const b of args.blocks || []) { if (b.kind === 'heading') sec = b.text; else if (b.kind === 'facts') for (const r of b.rows || []) out.push([q(sec), q(r[0]), q(r[1])].join(',')); else if (b.kind === 'para') out.push([q(sec), q('note'), q(b.text)].join(',')); }
+      try { const file = await invoke('activity_csv_save', { name: args.file, csv: out.join('\n') + '\n' }); $('#report-said').textContent = `Saved as CSV to ${file}. Charts are only in the PDF.`; } catch (e) { if (!/cancelled/.test(String(e))) $('#report-said').textContent = `Not saved: ${e}`; } };
     $('#report-close').onclick = () => { end(); stop('cancelled'); };
     $('#report-save').onclick = async () => { $('#report-save').disabled = true;
       try { const path = await invoke('report_pdf', args); end(); done(path); } catch (e) { $('#report-save').disabled = false; if (!/cancelled/.test(String(e))) { end(); stop(e); } } };   // a cancelled save dialog leaves the preview open
@@ -4388,7 +4393,7 @@ async function renderSign() {
   $('#export-card').hidden = !!staged; $('#export-tx').hidden = !st.ready;
   if (st.ready) { signCheck(null); $('#sign-waiting').hidden = true; $('#act-row').hidden = false; $('#gsteps').hidden = true; $('#guide').hidden = true; $('#guide-toggle').textContent = ''; $('#sign-title').textContent = 'All signatures in'; $('#sign-text').textContent = staged ? 'Produce the signature below; nothing is broadcast.' : 'Nothing has been sent. Review the summary, then send it.'; $('#pin-field').hidden = true; $('#sign-warn').hidden = true; $('#sign-btn').disabled = true;
     // what is about to go, said again beside the button that sends it; a failed try stays written here until the next one
-    const bHtml = (renderSign.failed ? `<div class="warn" role="alert" style="margin-bottom:10px"><b>Not sent.</b> ${esc(renderSign.failed)}<div style="margin-top:4px">The signed transaction is kept. Sending it again is safe: the same transaction cannot pay twice.</div></div>` : '') + paysHtml + `<div class="muted" style="margin-top:8px">Broadcast to ${esc(netName())} through the Electrum server. Once it is sent it cannot be taken back.</div>`;
+    const bHtml = (renderSign.failed ? sendFailHtml(renderSign.failed) : '') + paysHtml + `<div class="muted" style="margin-top:8px">Broadcast to ${esc(netName())} through the Electrum server. Once it is sent it cannot be taken back.</div>`;
     if ($('#broadcast-text')._html !== bHtml) { $('#broadcast-text')._html = bHtml; $('#broadcast-text').innerHTML = bHtml; }
     return; }
   // while a key is signing, the 2 s poll redraws the ring and tiles above but must not touch this part:
@@ -4456,7 +4461,7 @@ async function renderSign() {
     // one of its three tries, so it is stopped here: nothing a person chooses as a PIN is 32+ characters from these sixteen letters.
     if (/^[cbdefghijklnrtuv]{32,}$/.test(pin)) { $('#pin').value = ''; return toast('That was the key typing a one-time code, not a PIN. Nothing was sent to the card and no PIN try was used. Turn off Yubico OTP on this key to stop it happening.', 9000); }
     // the next action is physical: the software steps back — no buttons, one status line, the picture moves in on the key
-    renderSign.signing = c.pubkey; renderSign.tiles = null; $('#act-row').hidden = true; $('#sign-cancel').hidden = true; $('#sign-warn').hidden = true; $('#sign-waiting').hidden = false;
+    renderSign.signFail = null; paintSignFail(); renderSign.signing = c.pubkey; renderSign.tiles = null; $('#act-row').hidden = true; $('#sign-cancel').hidden = true; $('#sign-warn').hidden = true; $('#sign-waiting').hidden = false;
     $('#sign-waiting').innerHTML = '<i></i>' + (onPad ? 'Waiting for the reader\u2019s keypad\u2026' : card ? 'Signing on the card\u2026' : 'Waiting for your touch\u2026');
     if (onPad) { $('#sign-title').textContent = 'Enter the PIN on the reader'; $('#sign-text').textContent = PINPAD_NOTE + (card ? '. The card then signs on its own.' : `. Then ${isToken2(c.form) || isNitro(c.form) ? 'press' : 'touch'} the ${where} when its light flashes.`); }
     else if (card) { $('#sign-title').textContent = 'The card is signing'; $('#sign-text').textContent = `Its PIN alone signs; it has no button${st.inputs > 1 ? `, and it signs all ${st.inputs} inputs in one go` : ''}. Keep it in the reader.`; }
@@ -4466,8 +4471,8 @@ async function renderSign() {
     }
     paintGuide(card ? 'pin' : 'touch', c.form || 3); renderSign();
     try { const r = await invoke('spend_sign', { name: vault.name, reader: c.reader, pin }); $('#pin').value = ''; toast(`${r.signer} signed ${r.signed_inputs.length} input${r.signed_inputs.length === 1 ? '' : 's'}`); }
-    catch (e) { fail(e); }
-    renderSign.signing = false; renderSign.tiles = null; renderSign();
+    catch (e) { renderSign.signFail = signFailWords(e, c); }
+    renderSign.signing = false; renderSign.tiles = null; renderSign(); paintSignFail();
   };
   $('#sign-btn').onclick = () => signWith($('#pin').value, false);
   $('#sign-pinpad').onclick = () => { $('#pin').value = ''; signWith('', true); };
@@ -4479,6 +4484,33 @@ $('#export-tx').onclick = async () => { try { const p = await invoke('spend_expo
 try { $('#export-card').open = localStorage.getItem('a2k-export-open') === '1'; } catch {}
 $('#export-card').addEventListener('toggle', () => { try { localStorage.setItem('a2k-export-open', $('#export-card').open ? '1' : '0'); } catch {} if (!$('#export-card').open) stopQr(); });
 $('#export-pdf').onclick = async () => { try { $('#export-note').textContent = 'Saved ' + await invoke('spend_pdf', { name: vault.name }) + ' — the codes and the text on it are the same PSBT.'; } catch (e) { if (!/cancelled/.test(String(e))) fail(e); } };
+// A signature that did not happen is a state of the signing card, in words, with what to do next. Nothing is lost:
+// signatures already given are kept, and the payment is unchanged.
+function signFailWords(e, c) {
+  const t = String(e && e.message || e), low = t.toLowerCase(), kept = 'Signatures already given are kept.';
+  const tries = (/(\d+)\s+(?:tries|attempts|try)/.exec(low) || [])[1];
+  if (/not touched in time|touch.*time|timed out waiting/.test(low)) return { head: 'The key was not touched in time', next: 'Nothing was signed and no PIN try was used up by waiting. Enter the PIN again and touch the key when its light flashes.', raw: t };
+  if (/block|locked out|no tries|0 tries/.test(low)) return { head: 'This key\u2019s PIN is locked', next: 'Too many wrong PINs. It cannot sign until the PIN is unblocked with its admin PIN. Choose another key to sign this payment. ' + kept, raw: t };
+  if (/wrong pin|incorrect pin|pin.*(wrong|incorrect|not accepted|refused)|63c|6982/.test(low)) return { head: 'That PIN was not accepted', next: `${tries ? `${tries} ${tries === '1' ? 'try' : 'tries'} left before the key locks. ` : 'A key locks after three wrong PINs. '}Check which key this is before trying again, or choose another key. ${kept}`, raw: t };
+  if (/no card|not present|removed|unplugged|no such reader|reader.*(gone|not found)|unpowered|reset/.test(low)) return { head: 'The key is no longer there', next: 'It was unplugged or moved while signing. Plug it back in and sign again. ' + kept, raw: t };
+  if (/not (one of|a signer|a cosigner)|does not (sign|belong)|wrong key|another vault/.test(low)) return { head: 'That key does not sign for this vault', next: 'Plug in one of the keys shown above. ' + kept, raw: t };
+  if (/already signed/.test(low)) return { head: 'That key has already signed this payment', next: 'Use a different key for the next signature.', raw: t };
+  return { head: 'The key did not sign', next: 'Nothing was sent. You can try again, or choose another key. ' + kept, raw: t };
+}
+function paintSignFail() {
+  const box = $('#sign-fail'), f = renderSign.signFail; if (!box) return; box.hidden = !f; if (!f) { box.innerHTML = ''; return; }
+  box.innerHTML = `<b>${esc(f.head)}.</b> ${esc(f.next)}<details class="why" style="margin-top:4px"><summary>What the key said</summary><span class="mono" style="font-size:12px;word-break:break-word">${esc(f.raw)}</span></details>`;
+}
+// A send that did not go through is one of four things, each with what is true now and what to do.
+function sendFailHtml(raw) {
+  const low = String(raw).toLowerCase();
+  const [head, next] = /already in (block ?chain|mempool)|already known|txn-already/.test(low) ? ['It had already been sent', 'The network already has this payment, so it is on its way. Nothing more needs doing; look for it in Activity.']
+    : /missingorspent|missing inputs|mempool-conflict|already spent|conflict/.test(low) ? ['Not sent: a coin it spends has been used', 'One of the coins this payment was built from has since been spent by another payment. This one can never be sent. Discard it and prepare the payment again.']
+    : /min relay fee|mempool min fee|insufficient fee|fee.*(low|not met)|dust|non-?standard|too-long-mempool-chain|refused|rejected/.test(low) ? ['Not sent: the network refused it', 'It was offered and turned down, most often because the fee is too low for now. The signed payment is kept. Try again later, or discard it and prepare it again with a higher fee.']
+    : /timed? ?out|timeout|connect|unreachable|offline|dns|network|socket|broken pipe|eof/.test(low) ? ['Not known whether it was sent', 'The server could not be reached, or stopped answering part-way. The signed payment is kept. Sending it again is safe: the same payment cannot pay twice.']
+    : ['Not sent', 'The signed payment is kept. Sending it again is safe: the same payment cannot pay twice.'];
+  return `<div class="warn" role="alert" style="margin-bottom:10px"><b>${esc(head)}.</b> ${esc(next)}<details class="why" style="margin-top:4px"><summary>What the server said</summary><span class="mono" style="font-size:12px;word-break:break-word">${esc(raw)}</span></details></div>`;
+}
 // QR: UR crypto-psbt. A looping set of parts (plain ones, then fountain mixtures so a late camera still completes), or one still code when it fits.
 const qrShow = { timer: null, parts: [], single: null, still: false, i: 0, bbqr: [], fmt: 'ur' };
 function drawQr(text, canvas) {
@@ -5626,16 +5658,28 @@ function entityForm(slot, e, done) {
 async function vaultEntitySet(name, id, then) { try { store = await invoke('vault_entity_set', { name, entity: id }); if (vault) vault = store.vaults.find(x => x.name === vault.name) || vault; if (then) then(); } catch (e) { fail(e); } }
 function renderEntities() {
   const ents = (store.entities || []).slice().sort((a, b) => a.name.localeCompare(b.name)), un = store.vaults.filter(v => !v.entity || !entityOf(v.entity));
-  $('#ent-sum').textContent = ents.length ? `${sats(ents.length)} ${ents.length === 1 ? 'entity' : 'entities'} · ${sats(store.vaults.length - un.length)} vault${store.vaults.length - un.length === 1 ? '' : 's'} with an owner${un.length ? ` · ${un.length} without — open an owner to claim them` : ''}` : '';
+  $('#ent-sum').textContent = ents.length ? `${sats(ents.length)} ${ents.length === 1 ? 'owner' : 'owners'} · ${sats(store.vaults.length - un.length)} vault${store.vaults.length - un.length === 1 ? '' : 's'} with an owner${un.length ? ` · ${un.length} without, listed below` : ''}` : '';
   const list = $('#ent-list'); list.innerHTML = '';
   if (!ents.length) list.innerHTML = `<div class="sum-empty">No owner yet. ${store.vaults.length ? 'Name the first — yourself, a company, a trust — and put its vaults under it.' : ''}</div>`;
   for (const e of ents) {
     const vs = vaultsOf(e.id), row = document.createElement('div'); row.className = 'tp rowpick'; row.dataset.entity = e.id; row.setAttribute('role', 'link'); row.tabIndex = 0;
-    row.innerHTML = `<div class="tp-art">${iconHtml('entity', e.id, 40, entGlyph(e))}</div><div class="tp-what"><div class="tp-head"><b>${esc(e.name)}</b> <span class="ent-kind" style="margin-left:6px">${esc(kindWord(e.kind))}</span></div><div class="muted" style="font-size:13px">${vs.length ? vs.map(v => esc(v.name)).join(' · ') : 'no vaults yet'}</div></div><div class="tp-act"><span class="muted" style="font-size:13px">${sats(vs.length)} vault${vs.length === 1 ? '' : 's'}</span></div>`;
+    row.innerHTML = `<div class="tp-art">${iconHtml('entity', e.id, 40, entGlyph(e))}</div><div class="tp-what"><div class="tp-head"><b>${esc(e.name)}</b> <span class="ent-kind" style="margin-left:6px">${esc(kindWord(e.kind))}</span></div><div class="muted" style="font-size:13px">${vs.length ? vs.map(v => esc(v.name)).join(' · ') : 'no vaults yet'}</div></div><div class="tp-act" style="text-align:right"><span class="muted" style="font-size:13px">${sats(vs.length)} vault${vs.length === 1 ? '' : 's'}${(() => { const m = vs.filter(v => v.network === 'mainnet' && inSats(v)), k = m.filter(v => v._balance != null); return k.length ? `<br>${k.length < m.length ? 'at least ' : ''}${sats(k.reduce((a, v) => a + v._balance, 0))} sats` : ''; })()}</span></div>`;
     row.onclick = () => openEntity(e.id); row.onkeydown = (ev) => { if (ev.key === 'Enter') openEntity(e.id); };
     list.appendChild(row);
   }
   paintIcons(list);
+  // holdings nobody owns yet: each is given an owner in one press, and the press can be undone
+  const ub = $('#ent-noowner'); ub.hidden = !(un.length && ents.length);
+  if (!ub.hidden) {
+    ub.innerHTML = `<div class="cap">${sats(un.length)} holding${un.length === 1 ? '' : 's'} with no owner</div>` + un.map((v, i) => `<div class="tp" style="display:flex;justify-content:space-between;gap:12px;align-items:center;padding:8px 0;border-top:1px solid var(--line);flex-wrap:wrap"><div><b>${esc(v.name)}</b> <span class="muted" style="font-size:13px">${esc(kindShort(v))}</span></div><div class="row" style="gap:6px">${ents.length === 1 ? `<button type="button" class="btn small" data-un="${i}" data-to="${esc(ents[0].id)}">Give to ${esc(ents[0].name)}</button>` : `<select class="list-ctl-sel" data-un-sel="${i}" aria-label="Owner for ${esc(v.name)}"><option value="">Choose its owner\u2026</option>${ents.map(e => `<option value="${esc(e.id)}">${esc(e.name)}</option>`).join('')}</select>`}</div></div>`).join('');
+    const give = async (v, id) => { if (!id) return;
+      try { store = await invoke('vault_entity_set', { name: v.name, entity: id }); if (vault) vault = store.vaults.find(x => x.name === vault.name) || vault; renderEntities();
+        $('#ent-said').innerHTML = `${esc(v.name)} now belongs to ${esc((entityOf(id) || {}).name || 'that owner')}. <button type="button" class="linkish" id="ent-undo">Undo</button>`;
+        $('#ent-undo').onclick = async () => { try { store = await invoke('vault_entity_set', { name: v.name, entity: null }); if (vault) vault = store.vaults.find(x => x.name === vault.name) || vault; renderEntities(); $('#ent-said').textContent = 'Put back.'; } catch (e) { fail(e); } }; }
+      catch (e) { $('#ent-said').textContent = `Not saved: ${e}`; } };
+    $$('#ent-noowner [data-un]').forEach(b => { b.onclick = () => give(un[+b.dataset.un], b.dataset.to); });
+    $$('#ent-noowner [data-un-sel]').forEach(sel => { sel.onchange = () => give(un[+sel.dataset.unSel], sel.value); });
+  }
   $('#ent-new').onclick = () => entityForm($('#ent-form-slot'), null, (saved) => { if (saved) openEntity(saved.id); else renderEntities(); });
 }
 function openEntity(id) { entPage = id; show('entity'); }
@@ -5688,14 +5732,15 @@ function renderEntity() {
       <div class="tp-list" style="margin-top:0">${vs.length ? vs.map(v => `<div class="tp rowpick" data-go-vault="${esc(v.name)}" role="link" tabindex="0"><div class="tp-what"><div class="tp-head"><b>${esc(v.name)}</b> <span class="muted">· ${esc(kindOfVault(v))}${v.network !== 'mainnet' ? ' · ' + esc(v.network) : ''}</span></div></div><div class="tp-act"><button type="button" class="linkish" data-disown="${esc(v.name)}">Not its owner</button></div></div>`).join('') : '<div class="muted" style="font-size:13px">No vault yet. Claim one from the list below, or from its Vault settings.</div>'}</div>
       ${(() => { const un = store.vaults.filter(v => !v.entity || !entityOf(v.entity)); return `<details class="adv" id="ent-unowned" style="margin-top:8px"${vs.length ? '' : ' open'}><summary>Vaults with no owner yet · ${sats(un.length)}</summary><div class="tp-list" style="margin-top:8px">${un.length ? un.map(v => `<div class="tp"><div class="tp-what"><div class="tp-head"><b>${esc(v.name)}</b> <span class="muted">· ${esc(kindOfVault(v))}${v.network !== 'mainnet' ? ' · ' + esc(v.network) : ''}</span></div></div><div class="tp-act"><button type="button" class="btn small" data-claim="${esc(v.name)}">Its owner</button></div></div>`).join('') : '<div class="muted" style="font-size:13px">Every vault has an owner.</div>'}</div></details>`; })()}
       ${keys.size ? `<div class="label" style="margin-top:6px">Its keys</div><div class="muted" style="font-size:13px">${[...keys.values()].map(k => `<b>${esc(k.name)}</b>${placeOf(k.pubkey) ? ' at ' + esc(placeOf(k.pubkey).name) : ''}`).join(' · ')} — <button type="button" class="linkish" data-go="allkeys">every key</button></div>` : ''}
-      <div class="label" style="margin-top:6px">Its reports</div>
-      <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn small" type="button" data-cgt-report data-scope="entity" data-id="${esc(e.id)}" title="Every disposal across this entity's vaults in a financial year, with the treatment for a ${esc(kindWord(e.kind).toLowerCase())}">CGT report</button><button class="btn small" type="button" data-loss-report data-scope="entity" data-id="${esc(e.id)}" title="Every row marked stolen or lost across this entity's vaults">Stolen and lost report</button><button class="btn small" type="button" data-prov-report data-scope="entity" data-id="${esc(e.id)}" title="Who can link this entity's coins to it: the share of the holding that is KYC, known, private or unclassified, each balance's reason, and the picture over time">Provenance report</button><button class="btn small" type="button" data-funds-report data-scope="entity" data-id="${esc(e.id)}" title="Every coin this entity holds, oldest first: when it came, who can link it and why, how it arrived, what it was worth that day, and the papers kept with it">Source of funds</button></div>
+      <div class="label" style="margin-top:6px">Its figures and reports</div>
+      <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn small primary" type="button" id="ent-acc">Open Accounting for ${esc(e.name)}</button><button class="btn small" type="button" data-cgt-report data-scope="entity" data-id="${esc(e.id)}" title="Every disposal across this entity's vaults in a financial year, with the treatment for a ${esc(kindWord(e.kind).toLowerCase())}">Gains and losses report</button><button class="btn small" type="button" data-loss-report data-scope="entity" data-id="${esc(e.id)}" title="Every row marked stolen or lost across this entity's vaults">Stolen and lost report</button><button class="btn small" type="button" data-prov-report data-scope="entity" data-id="${esc(e.id)}" title="Who can link this entity's coins to it: the share of the holding that is KYC, known, private or unclassified, each balance's reason, and the picture over time">Provenance report</button><button class="btn small" type="button" data-funds-report data-scope="entity" data-id="${esc(e.id)}" title="Every coin this entity holds, oldest first: when it came, who can link it and why, how it arrived, what it was worth that day, and the papers kept with it">Source of funds</button></div>
       <div class="row" style="gap:8px;margin-top:6px"><button class="btn small" type="button" id="ent-edit">Edit</button><button class="btn small" type="button" id="ent-del">Forget this owner</button></div>
     </div></div><div id="ent-form"></div>`;
   paintIcons(card);
   $$('#entity-card [data-go-vault]').forEach(r => { const go = () => { vault = store.vaults.find(v => v.name === r.dataset.goVault) || vault; show('home'); }; r.onclick = (ev) => { if (ev.target.closest('button')) return; go(); }; r.onkeydown = (ev) => { if (ev.key === 'Enter') go(); }; });
   $$('#entity-card [data-claim]').forEach(b => b.onclick = () => vaultEntitySet(b.dataset.claim, e.id, renderEntity));
   $$('#entity-card [data-disown]').forEach(b => b.onclick = () => vaultEntitySet(b.dataset.disown, null, renderEntity));
+  $('#ent-acc').onclick = () => { accState.who = e.id; show('accounting'); };
   $('#ent-edit').onclick = () => entityForm($('#ent-form'), e, () => renderEntity());
   askTwice($('#ent-del'), 'Forget this owner? Its vaults stay; they are simply unassigned again.', 'Yes, forget it', async () => { try { store = await invoke('entity_delete', { id: e.id }); show('entities'); } catch (err) { fail(err); } });
   const main = vs.filter(v => v.network === 'mainnet').map(v => v.name), sum = $('#ent-summary');
