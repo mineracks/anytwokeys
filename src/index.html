@@ -474,6 +474,7 @@
     <section id="s-security" class="screen">
       <div class="card" id="sec-act"></div>
       <div class="card" id="sec-gate" hidden></div>
+      <div class="seg" id="sec-who" role="radiogroup" aria-label="Owner" hidden style="flex-wrap:wrap;align-self:flex-start"></div>
       <div class="card" id="sec-vaults"></div>
       <div class="card"><div class="label">Reminders</div>
         <div class="field"><label class="cap" for="sec-drill-every">Remind me to prove each vault recoverable</label><div class="row" style="gap:12px;align-items:center"><select id="sec-drill-every" style="max-width:260px"><option value="30">every 30 days</option><option value="90">every 90 days</option><option value="180">every 6 months</option><option value="365">once a year</option><option value="0">never ask</option></select><span class="muted" id="sec-drill-said" role="status" style="font-size:13px"></span></div></div>
@@ -484,8 +485,14 @@
       <div class="card" id="allkeys-gate" hidden></div>
       <div class="card" id="allkeys-main" hidden><div class="label">Every key</div>
         <div class="muted" style="font-size:13.5px;max-width:720px">One key may sign for several vaults. Each opens its card: what it is, what it signs for, where it is kept, and what is kept with it.</div>
+        <div class="row" style="gap:12px;align-items:center;flex-wrap:wrap;margin-top:8px"><input id="ak-find" placeholder="Find a key by name, vault or place" autocomplete="off" spellcheck="false" aria-label="Find a key" style="max-width:300px;flex-grow:1"><div class="seg" id="ak-show" role="radiogroup" aria-label="Show"></div><span class="muted" id="ak-count" style="font-size:13px"></span></div>
         <div class="tp-list" id="allkeys-list"></div>
       </div>
+    </section>
+
+    <section id="s-recovery" class="screen">
+      <div class="card" id="rec-gate" hidden></div>
+      <div class="card" id="rec-main" hidden></div>
     </section>
 
     <section id="s-places" class="screen">

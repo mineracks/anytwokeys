@@ -3796,7 +3796,7 @@ async fn label_set(name: String, key: String, label: String) -> R<Store> {
 /// The long note on a transaction, an address or a coin. It rides in the same synced record as the label.
 #[tauri::command]
 async fn note_set(name: String, key: String, note: String) -> R<Store> {
-    if !(key.starts_with("addr:") || key.starts_with("tx:") || key.starts_with("out:") || key.starts_with("key:") || key.starts_with("place:")) { return Err("note key must be addr:, tx:, out:, key: or place:".into()); }
+    if !(key.starts_with("addr:") || key.starts_with("tx:") || key.starts_with("out:") || key.starts_with("key:") || key.starts_with("place:") || key.starts_with("vault:")) { return Err("note key must be addr:, tx:, out:, key:, place: or vault:".into()); }
     if note.chars().count() > 20_000 { return Err("a note holds up to 20,000 characters".into()); }
     let nm = name.clone();
     wallet::update(|s| if let Some(v) = rec_of(s, &nm) {

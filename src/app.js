@@ -111,7 +111,7 @@ const VTABS = [['Summary', ['home'], [['home', 'Summary']]], ['Activity', ['acti
   ['Coins', ['coins', 'addresses', 'own'], [['coins', 'Coins'], ['addresses', 'Addresses']]],
   ['Keys', ['keys', 'backup'], [['keys', 'Keys'], ['backup', 'Backup']]],
   ['More', ['vault', 'messages'], [['vault', 'Vault settings'], ['messages', 'Messages']]]];
-const SEC_TABS = [['Vaults', ['security']], ['Keys', ['allkeys']], ['Places', ['places', 'place']]];
+const SEC_TABS = [['Vaults', ['security']], ['Keys', ['allkeys']], ['Places', ['places', 'place']], ['Recovery', ['recovery']]];
 function paintVtabs(name) {
   const box = $('#vtabs'), inV = !!vault && !APP_LEVEL.has(name);
   // Security is one section of the whole profile: its vaults, its keys and the places they are kept, as tabs
@@ -162,7 +162,7 @@ function show(name) {
   const first = ['setup', 'restore'].includes(name) && !vault;
   $('#welcome').hidden = true; $('#shell').hidden = false;
   $$('.screen').forEach(s => s.classList.toggle('on', s.id === 's-' + name));
-  const navName = name === 'sign' ? (paintCrumbs.via || 'send') : name === 'tx' ? 'activity' : ['allkeys', 'places', 'place'].includes(name) ? 'security' : name;   // Sign has no sidebar entry of its own: light the screen it came from
+  const navName = name === 'sign' ? (paintCrumbs.via || 'send') : name === 'tx' ? 'activity' : ['allkeys', 'places', 'place', 'recovery'].includes(name) ? 'security' : name;   // Sign has no sidebar entry of its own: light the screen it came from
   $$('.nav[data-go]').forEach(n => n.classList.toggle('on', n.dataset.go === navName));
   // the vault you are in stays lit on every screen that is about it, matching the breadcrumb; not while making another, nor in app settings
   // a watched wallet has no keys here: the screens that would sign are not offered at all
@@ -179,7 +179,7 @@ function show(name) {
   const inVault = vault && !APP_LEVEL.has(name);
   paintVtabs(name);
   $$('#vault-tabs .nav').forEach(n => n.classList.toggle('on', !!inVault && n.dataset.vault === vault.name));
-  $('#title').textContent = { overview: 'All vaults', home: vault ? vault.name : 'Vault', activity: 'Activity', send: 'Send', receive: 'Receive', coins: 'Coins', addresses: 'Addresses', vault: 'Vault settings', backup: 'Backup', keys: 'Keys', settings: 'App settings', places: 'Places', security: 'Security', accounting: 'Accounting', add: 'Add a holding', allact: 'Activity', entities: 'Owners', allkeys: 'Keys', setup: 'New vault · enrol keys', restore: addGo.title || 'Restore a vault', sign: 'Sign', messages: 'Messages' }[name] || '';
+  $('#title').textContent = { overview: 'All vaults', home: vault ? vault.name : 'Vault', activity: 'Activity', send: 'Send', receive: 'Receive', coins: 'Coins', addresses: 'Addresses', vault: 'Vault settings', backup: 'Backup', keys: 'Keys', settings: 'App settings', places: 'Places', security: 'Security', accounting: 'Accounting', add: 'Add a holding', allact: 'Activity', recovery: 'Recovery', entities: 'Owners', allkeys: 'Keys', setup: 'New vault · enrol keys', restore: addGo.title || 'Restore a vault', sign: 'Sign', messages: 'Messages' }[name] || '';
   $('#title-edit').hidden = !(name === 'home' && vault); $('#title-input').hidden = true; $('#title').hidden = false;
   if (name === 'own') $('#title').textContent = ownState.kind === 'split' ? 'Split coin' : 'Combine coins';
   if (name === 'entity') $('#title').textContent = (entityOf(entPage) || {}).name || 'Entity';
@@ -217,13 +217,14 @@ function show(name) {
   if (name === 'accounting') renderAccounting();
   if (name === 'add') renderAdd();
   if (name === 'allact') renderAllAct();
+  if (name === 'recovery') renderRecovery();
   if (name === 'own') renderOwn();
   if (name === 'sign') renderSign();
   void first;
 }
 document.addEventListener('click', (e) => { const go = e.target.closest('[data-go]'); if (go) { if (go.dataset.k) { setup = { k: +go.dataset.k, n: +go.dataset.n, keys: [], network: store.settings.network }; } show(go.dataset.go); } });
 // where you are, and the way back: Vaults › this vault › Send › Sign
-const APP_LEVEL = new Set(['setup', 'restore', 'settings', 'overview', 'places', 'place', 'entities', 'entity', 'allkeys', 'security', 'accounting', 'add', 'allact']);
+const APP_LEVEL = new Set(['setup', 'restore', 'settings', 'overview', 'places', 'place', 'entities', 'entity', 'allkeys', 'security', 'accounting', 'add', 'allact', 'recovery']);
 let keyFrom = null, entPage = null, placePage = null;
 const entityOf = (id) => (store.entities || []).find(e => e.id === id) || null;
 function paintCrumbs(name) {
@@ -238,11 +239,11 @@ function paintCrumbs(name) {
     if ((name === 'coins' && recPage.kind === 'coin') || (name === 'addresses' && recPage.kind === 'addr')) trail.push([name === 'coins' ? 'Coins' : 'Addresses', name]);
     if (name === 'keys' && recPage.kind === 'key') trail.push(['Keys', 'keys']);
   }
-  if (['allkeys', 'places', 'place'].includes(name)) trail.push(['Security', 'security']);
+  if (['allkeys', 'places', 'place', 'recovery'].includes(name)) trail.push(['Security', 'security']);
   else if (APP_LEVEL.has(name)) trail.push(['Any Two Keys', null]);
   if (name === 'entity') trail.push(['Owners', 'entities']);
   if (name === 'place') trail.push(['Places', 'places']);
-  const here = { home: '', send: 'Send', receive: 'Receive', backup: 'Backup', keys: recPage.kind === 'key' ? recPage.leaf : 'Keys', settings: 'App settings', places: 'Places', security: 'Security', accounting: 'Accounting', add: 'Add a holding', allact: 'Activity', entities: 'Owners', allkeys: 'Keys', entity: (entityOf(entPage) || {}).name || 'Entity', place: ((store.places || []).find(p => p.id === placePage) || {}).name || 'Location', own: ownState.kind === 'split' ? 'Split coin' : 'Combine coins', setup: 'New vault', restore: 'Restore', sign: 'Sign', messages: 'Messages', tx: name === 'tx' && vault && txView.txid ? txShort() : '', coins: recPage.kind === 'coin' ? recPage.leaf : '', addresses: recPage.kind === 'addr' ? recPage.leaf : '' }[name] || '';
+  const here = { home: '', send: 'Send', receive: 'Receive', backup: 'Backup', keys: recPage.kind === 'key' ? recPage.leaf : 'Keys', settings: 'App settings', places: 'Places', security: 'Security', accounting: 'Accounting', add: 'Add a holding', allact: 'Activity', recovery: 'Recovery', entities: 'Owners', allkeys: 'Keys', entity: (entityOf(entPage) || {}).name || 'Entity', place: ((store.places || []).find(p => p.id === placePage) || {}).name || 'Location', own: ownState.kind === 'split' ? 'Split coin' : 'Combine coins', setup: 'New vault', restore: 'Restore', sign: 'Sign', messages: 'Messages', tx: name === 'tx' && vault && txView.txid ? txShort() : '', coins: recPage.kind === 'coin' ? recPage.leaf : '', addresses: recPage.kind === 'addr' ? recPage.leaf : '' }[name] || '';
   const el = $('#crumbs'); el.hidden = !trail.length;
   // separators only BETWEEN crumbs: a screen with no name of its own (Home, Activity) used to end in a dangling ›
   const html = trail.map(([t, go]) => (go ? `<a tabindex="0" role="link" data-crumb="${go}">${esc(t)}</a>` : `<span>${esc(t)}</span>`)).join('<span class="sep">›</span>') + (here ? `<span class="sep sep-here">›</span><span class="here">${esc(here)}</span>` : '');
@@ -5058,6 +5059,8 @@ function renderPlace() {
     <div class="label" style="margin-top:18px">Kept with this place</div><div class="muted" style="font-size:13px">Who has access, how it is secured, photos of it. Sealed on this computer like everything else.</div><div id="place-rec-slot"></div>
     <div class="row" style="margin-top:14px"><button type="button" class="linkish" id="place-del">Forget this place</button></div>`;
   if (p.lat != null) drawPlaceMap($('#place-map-' + p.id), p); paintIcons(card);
+  { const papers = store.vaults.filter(v => (((v.notes || {})['vault:sheet-place']) || '') === p.id);   // a place holds papers as well as keys
+    card.insertAdjacentHTML('beforeend', `<div class="label" style="margin-top:14px">Papers kept here</div><div class="muted" id="place-papers" style="font-size:13.5px">${papers.length ? papers.map(v => `the recovery sheet of <b>${esc(v.name)}</b>`).join(', ') + '.' : 'None recorded.'} <button type="button" class="linkish" data-go="recovery">Recovery</button> is where each sheet's place is set.</div>`); }
   // rename in place, as a key's row does
   $('#place-rename').onclick = () => { const box = $('#place-name'), inp = document.createElement('input'); inp.className = 'key-input'; inp.value = p.name; inp.maxLength = 60; box.replaceChildren(inp); inp.focus(); inp.select();
     let done = false; const finish = (ok) => { if (done) return; done = true; const v = inp.value.trim(); if (ok && v && v !== p.name) save({ name: v }); else renderPlace(); };
@@ -5183,6 +5186,31 @@ $('#aa-csv').onclick = async () => {
   for (const x of aaState.hits) { const r = x.r; out.push([r.time ? new Date(r.time * 1000).toISOString().slice(0, 19).replace('T', ' ') : '', q(x.name), q(r.txid), q(x.label), r.net, r.fee == null ? '' : r.fee, q(x.what), r.quote ? (Math.abs(r.net) / 1e8 * r.quote.price).toFixed(2) : ''].join(',')); }
   try { const file = await invoke('activity_csv_save', { name: 'all-vaults', csv: out.join('\n') + '\n' }); const said = $('#aa-said'); said.hidden = false; said.textContent = `Saved ${sats(aaState.hits.length)} rows to ${file}, as filtered here. Times are in UTC.`; } catch (e) { if (String(e) !== 'cancelled') fail(e); }
 };
+// ---------- Security \u203a Recovery: for each vault, when it was last rehearsed and where its recovery sheet is kept ----------
+// Where a sheet is kept names a place, so the page waits for the same proof Places does. The place is the person's
+// own record (a note on the vault); nothing checks that the paper is really there.
+const sheetPlaceOf = (v) => { const id = ((v && v.notes) || {})['vault:sheet-place'] || ''; return (store.places || []).find(p => p.id === id) || null; };
+function renderRecovery() {
+  const gate = $('#rec-gate'), main = $('#rec-main');
+  if (!proofOpen()) { main.hidden = true; gate.hidden = false; paintProofGate(gate, 'Recovery', 'When each vault was last rehearsed, and where its recovery sheet is kept.', renderRecovery); return; }
+  gate.hidden = true; main.hidden = false;
+  const own = store.vaults.filter(v => v.keys.some(k => k.pubkey) && !(v.watch || v.spark || v.liquid || v.muun || v.statement || v.node || v.exchange)), rest = store.vaults.filter(v => !own.includes(v)), places = placesSorted();
+  main.innerHTML = `<div class="label">Recovery</div><div class="muted" style="font-size:13.5px;max-width:720px">What you would reach for on a bad day, vault by vault: its recovery sheet, where that is kept, and when getting it back was last rehearsed.</div>`
+    + (own.length ? '<div class="tp-list" id="rec-list"></div>' : '<div class="sum-empty">No vault with keys of its own is here yet.</div>')
+    + (rest.length ? `<div class="label" style="margin-top:16px">Not recovered from here</div><div class="muted" style="font-size:13.5px">${rest.map(v => `<b>${esc(v.name)}</b> (${esc(kindShort(v))})`).join(', ')}: the keys are kept by another app or service, so getting ${rest.length === 1 ? 'it' : 'them'} back is done there. This app only needs adding again.</div>` : '');
+  const list = $('#rec-list'); if (!list) return;
+  for (const v of own) { const can = drillable(v), d = can ? drillState(v) : null, sp = sheetPlaceOf(v), row = document.createElement('div'); row.className = 'tp'; row.dataset.vault = v.name;
+    const reh = !can ? 'One key: there is nothing to rehearse, and no sheet can bring it back.' : d.never ? '<span class="warn">Never rehearsed.</span>' : `Last rehearsed ${esc(drillWords(d).split(' \u00b7')[0])}${d.due ? ' <span class="warn">\u00b7 due again</span>' : ''}.`;
+    row.innerHTML = `<div class="tp-what"><div class="tp-head"><b>${esc(v.name)}</b> <span class="muted">\u00b7 ${esc(kindShort(v))}</span></div><div style="font-size:13.5px">${reh}</div>${can ? `<div class="row" style="gap:8px;align-items:center;margin-top:6px;flex-wrap:wrap"><label class="muted" style="font-size:13px" for="rec-sheet-${esc(v.name)}">Recovery sheet kept at</label><select class="list-ctl-sel" data-sheet="${esc(v.name)}" id="rec-sheet-${esc(v.name)}"><option value="">not recorded</option>${places.map(p => `<option value="${esc(p.id)}"${sp && sp.id === p.id ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select><span class="muted" data-sheet-said style="font-size:13px" role="status"></span></div>` : ''}</div><div class="tp-act">${can ? '<button type="button" class="btn small" data-act="drill">Rehearse</button>' : ''}<button type="button" class="btn small" data-act="sheet">${can ? 'The sheet' : 'Open it'}</button></div>`;
+    const dr = row.querySelector('[data-act="drill"]'); if (dr) dr.onclick = () => openVault(v.name, 'backup');
+    row.querySelector('[data-act="sheet"]').onclick = () => openVault(v.name, can ? 'backup' : 'keys');
+    const sel = row.querySelector('[data-sheet]');
+    if (sel) sel.onchange = async () => { const was = ((v.notes || {})['vault:sheet-place']) || '', said = row.querySelector('[data-sheet-said]');
+      const set = async (id) => { store = await invoke('note_set', { name: v.name, key: 'vault:sheet-place', note: id }); if (vault) vault = store.vaults.find(x => x.name === vault.name) || vault; };
+      try { await set(sel.value); renderRecovery(); const s2 = $(`#rec-list [data-vault="${CSS.escape(v.name)}"] [data-sheet-said]`); s2.innerHTML = 'Saved. <button type="button" class="linkish">Undo</button>'; s2.querySelector('button').onclick = async () => { try { await set(was); renderRecovery(); } catch (e) { fail(e); } }; } catch (e) { fail(e); } };
+    list.appendChild(row); }
+  if (!places.length && own.some(drillable)) main.insertAdjacentHTML('beforeend', '<div class="muted" style="font-size:13.5px;margin-top:10px">No place is named yet. <button type="button" class="linkish" data-go="places">Name one under Places</button>, then say here which holds each sheet.</div>');
+}
 // ---------- Accounting: one owner, one year, three figures, what is still missing, and the reports ----------
 // The figures are the ones the capital-gains report already works out (disposalsIn); this page shows them before a
 // report is saved, says what they leave out, and lists each payment that still lacks a figure. A figure with a part
@@ -5272,9 +5300,12 @@ function renderSecurity() {
   for (const it of items) { const d = document.createElement('div'); d.className = 'tp'; d.innerHTML = `<div class="tp-what"><div>${it.text}</div></div><div class="tp-act"><button type="button" class="btn small">${esc(it.btn)}</button></div>`; d.querySelector('button').onclick = it.go; list.appendChild(d); }
   const gate = $('#sec-gate'); if (open) gate.hidden = true;
   const pv = $('#sec-prove'); if (pv) pv.onclick = () => { gate.hidden = false; paintProofGate(gate, 'Places and keys', 'Where each key is kept, and what each place holds.', renderSecurity); gate.scrollIntoView({ block: 'nearest' }); };
-  // every vault, worst first
+  // every vault, worst first; an owner's line narrows the table to what is theirs
+  { const es = (store.entities || []).filter(e => vaultsOf(e.id).length), box = $('#sec-who'); box.hidden = !es.length; box.innerHTML = '';
+    if (renderSecurity.who && !es.some(e => e.id === renderSecurity.who)) renderSecurity.who = '';
+    for (const [id, label] of [['', 'Every owner'], ...es.map(e => { const vs = vaultsOf(e.id), bad = vs.filter(v => drillable(v) && (() => { const d = drillState(v); return d.every && (d.never || d.due); })()).length; return [e.id, `${e.name} \u00b7 ${sats(vs.length)} vault${vs.length === 1 ? '' : 's'}${bad ? ', ' + sats(bad) + ' to rehearse' : ''}`]; })]) { const b = document.createElement('button'); b.type = 'button'; b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', id === (renderSecurity.who || '') ? 'true' : 'false'); b.dataset.who = id; b.textContent = label; b.onclick = () => { renderSecurity.who = id; renderSecurity(); }; box.appendChild(b); } }
   const ents = store.entities || [], owner = (v) => (ents.find(e => e.id === v.entity) || {}).name || '';
-  const rows = store.vaults.map(v => { const can = drillable(v), d = can ? drillState(v) : null, own = v.keys.some(k => k.pubkey) && !(v.watch || v.spark || v.liquid || v.muun || v.statement || v.node || v.exchange);
+  const rows = store.vaults.filter(v => !renderSecurity.who || v.entity === renderSecurity.who).map(v => { const can = drillable(v), d = can ? drillState(v) : null, own = v.keys.some(k => k.pubkey) && !(v.watch || v.spark || v.liquid || v.muun || v.statement || v.node || v.exchange);
     const keys = !own ? 'none held here' : v.keys.length > 1 ? `any ${v.threshold} of ${v.keys.length}` : 'one key';
     const proved = !can ? '\u2014' : d.never ? 'never' : drillWords(d).split(' \u00b7')[0];
     const [w, state] = can && d.never ? [3, '<span class="warn">never rehearsed</span>'] : can && d.due ? [2, `<span class="warn">rehearsal due</span>`] : own && v.keys.length === 1 ? [1, 'one key: nothing else can sign'] : !own ? [-1, 'kept elsewhere'] : [0, 'in order'];
@@ -5288,6 +5319,7 @@ $('#sec-drill-every').onchange = async () => {
   const set = async (days) => { store = await invoke('drill_every', { days }); if (vault) vault = store.vaults.find(x => x.name === vault.name) || vault; paintDrillNudge(); renderSecurity(); };
   try { await set(+$('#sec-drill-every').value); said.innerHTML = 'Saved. <button type="button" class="linkish" id="sec-drill-undo">Undo</button>'; $('#sec-drill-undo').onclick = async () => { try { await set(was); said.textContent = 'Put back.'; } catch (e) { fail(e); } }; } catch (e) { fail(e); }
 };
+$('#ak-find').addEventListener('input', () => renderAllKeys());
 function renderAllKeys() {
   const gate = $('#allkeys-gate'), main = $('#allkeys-main');
   if (!proofOpen()) { main.hidden = true; gate.hidden = false; paintProofGate(gate, 'Every key', 'Which keys there are, what each signs for, and where each is kept.', renderAllKeys); return; }
@@ -5296,7 +5328,15 @@ function renderAllKeys() {
   for (const v of store.vaults) for (const k of v.keys) { if (!k.pubkey) continue; const e = seen.get(k.pubkey) || { key: k, vaults: [] }; e.vaults.push(v); seen.set(k.pubkey, e); }
   const list = $('#allkeys-list'); list.innerHTML = '';
   if (!seen.size) { list.innerHTML = '<div class="sum-empty">No keys yet: make or restore a vault first.</div>'; return; }
-  for (const { key: k, vaults } of [...seen.values()].sort((a, b) => a.key.name.localeCompare(b.key.name))) {
+  const q = ($('#ak-find').value || '').trim().toLowerCase(), mode = renderAllKeys.show || 'all', showBox = $('#ak-show'); showBox.innerHTML = '';
+  for (const [id, label] of [['all', 'All'], ['unplaced', 'No place recorded'], ['shared', 'Signs for several vaults'], ['here', 'Plugged in']]) { const b = document.createElement('button'); b.type = 'button'; b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', id === mode ? 'true' : 'false'); b.dataset.show = id; b.textContent = label; b.onclick = () => { renderAllKeys.show = id; renderAllKeys(); }; showBox.appendChild(b); }
+  const want = ({ key: k, vaults }) => { const pl = placeOf(k.pubkey);
+    if (mode === 'unplaced' && pl) return false; if (mode === 'shared' && vaults.length < 2) return false; if (mode === 'here' && !cards.some(c => c.pubkey === k.pubkey)) return false;
+    return !q || (k.name + ' ' + vaults.map(v => v.name).join(' ') + ' ' + (pl ? pl.name : '') + ' ' + (k.serial || '')).toLowerCase().includes(q); };
+  const shown = [...seen.values()].filter(want);
+  $('#ak-count').textContent = shown.length === seen.size ? `${sats(seen.size)} key${seen.size === 1 ? '' : 's'}` : `${sats(shown.length)} of ${sats(seen.size)}`;
+  if (!shown.length) list.innerHTML = '<div class="sum-empty">No key matches that.</div>';
+  for (const { key: k, vaults } of shown.sort((a, b) => a.key.name.localeCompare(b.key.name))) {
     const pub = k.pubkey, bare = /^0[23][0-9a-f]{64}$/i.test(pub), card = bare ? cards.find(c => c.pubkey === pub) : null, pf = bare ? packedForm(pub) : 0;
     const dev = k.device && k.device !== 'card' && k.device !== 'yubikey' ? deviceOf(k.device) : null;
     const art = dev ? `<span class="devart">${dev.svg}</span>` : card ? keyArt(card.form || 3, !!card.nfc, 40) : pf ? keyArt(pf, !!(pf & 0x80), 40) : '<svg width="24" height="24"><use href="#ring"/></svg>';
