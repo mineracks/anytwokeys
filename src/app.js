@@ -2681,7 +2681,7 @@ function buildLedger(inputs, method, kinds, scope) {
     timeline.push({ t: e.t, txid: e.txid, price: e.price, asset: assetOfEvent(e), scoped: e.legs.some(l => inScope(l.vault)), before, sats: Object.entries(sats).filter(([n]) => inScope(n)).reduce((a, [,x]) => a + x, 0), units: unitsNow(), basis: basisNow(), internal: isInternal });
   }
   // each coin still held, with the lots its sats came from (meaningful under 'utxo', where coins keep their own history)
-  return { coins: Object.fromEntries([...coins].map(([op, c]) => [op, c.lots])), queues, pools, timeline, internal, unpriced, realised, method, perVault: { sats, basis: method === 'average' ? Object.fromEntries(Object.entries(pools).map(([k, p]) => [k, p.basis])) : Object.fromEntries(Object.keys(sats).map(v => [v, (method === 'utxo' ? [...coins.values()].filter(c => c.vault === v).flatMap(c => c.lots) : (queues[v] || [])).reduce((a, l) => a + (l.cost || 0), 0)])) } };
+  return { coins: Object.fromEntries([...coins].map(([op, c]) => [op, c.lots])), coinVault: Object.fromEntries([...coins].map(([op, c]) => [op, c.vault])), queues, pools, timeline, internal, unpriced, realised, method, perVault: { sats, basis: method === 'average' ? Object.fromEntries(Object.entries(pools).map(([k, p]) => [k, p.basis])) : Object.fromEntries(Object.keys(sats).map(v => [v, (method === 'utxo' ? [...coins.values()].filter(c => c.vault === v).flatMap(c => c.lots) : (queues[v] || [])).reduce((a, l) => a + (l.cost || 0), 0)])) } };
 }
 // Which coins a disposal is taken to be — the taxpayer's rule, not the app's. Sources in roadmap/anytwokeys/ACCOUNTING.md.
 const COST_METHODS = {
@@ -5405,6 +5405,53 @@ function paintLossCase(sc, y) {
 }
 // Privacy, as figures: of what this owner holds now, how much could be tied to them and by whom. The same
 // roll-up the report prints, shown as shares, with the way to say what the unclassified coins are.
+// Planning: what is still held, as the ledger has it, seen from today. Every parcel ("lot") of coins with the day
+// it was acquired and what it cost; what it is worth now; and which parcels pass twelve months soon, since in
+// Australia a gain on coins held over twelve months is discounted for a person, a trust or a fund. It describes
+// what is held. It does not say what to do.
+function lotsHeld(sc) {
+  const out = [];
+  for (const name of sc.names) { const L = vaultLedger(name), f = txFacts[name]; if (!L || !f) continue;
+    const price = f.now && f.now.price ? f.now.price : null;
+    let lots = L.method === 'utxo' ? Object.entries(L.coins).filter(([op]) => L.coinVault[op] === name).flatMap(([, l]) => l) : L.method === 'fifo' ? (L.queues[name] || []) : [];
+    if (L.method === 'average') { const p = (L.pools && L.pools[name]) || null; if (p && p.sats > 0) lots = [{ sats: p.sats, cost: p.basis, t: null }]; }
+    for (const l of lots) if (l.sats > 0.5) out.push({ vault: name, sats: l.sats, cost: l.cost, t: l.t, value: price === null ? null : l.sats / 1e8 * price, method: L.method }); }
+  return out;
+}
+function planFacts(sc, now = Date.now() / 1000, ahead = 90) {
+  const lots = lotsHeld(sc), YEAR = 365 * 86400, sum = () => ({ sats: 0, cost: 0, value: 0, gain: 0, n: 0 });
+  const long = sum(), short = sum(), undated = sum(), soon = []; let unknown = 0, losses = 0;
+  for (const l of lots) {
+    if (l.cost === null || l.value === null) { unknown += l.sats; continue; }
+    const b = l.t === null ? undated : now - l.t >= YEAR ? long : short, gain = l.value - l.cost;
+    b.sats += l.sats; b.cost += l.cost; b.value += l.value; b.gain += gain; b.n++;
+    if (gain < 0) losses += -gain;
+    if (b === short && l.t + YEAR - now <= ahead * 86400) soon.push({ ...l, turns: l.t + YEAR, gain });
+  }
+  // parcels of one vault that turn on the same day are one line
+  const byDay = new Map();
+  for (const s of soon.sort((a, b) => a.turns - b.turns)) { const k = s.vault + '|' + new Date(s.turns * 1000).toISOString().slice(0, 10), have = byDay.get(k); if (have) { have.sats += s.sats; have.gain += s.gain; have.cost += s.cost; } else byDay.set(k, { ...s }); }
+  return { lots, long, short, undated, soon: [...byDay.values()], unknown, losses, method: lots[0] ? lots[0].method : null };
+}
+function paintPlan(sc) {
+  const box = $('#acc-plan'); if (!box) return;
+  const ccy = fiatCcy(), P = ccy ? planFacts(sc) : null;
+  if (!P || !P.lots.length) { box.hidden = true; return; }
+  box.hidden = false;
+  const au = ccy === 'AUD', day = (t) => new Date(t * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+  const gl = (g) => `${g < 0 ? 'loss ' : 'gain '}${money(Math.abs(g), ccy)}`;
+  const line = (label, b, note) => b.n ? `<tr><td>${label}${note ? `<small class="muted" style="display:block">${note}</small>` : ''}</td><td class="num">${planAmt(b.sats)}</td><td class="num">${money(b.cost, ccy)}</td><td class="num">${money(b.value, ccy)}</td><td class="num">${gl(b.gain)}</td></tr>` : '';
+  const many = sc.names.length > 1, planAmt = (n) => `${sats(Math.round(n))} sats`;
+  box.innerHTML = `<div class="label">Planning: what is still held</div>
+    <div class="muted" style="font-size:13.5px">Nothing here has happened: these are the coins still held, valued at today\u2019s price. Cost method: ${esc(COST_METHODS[P.method] ? COST_METHODS[P.method].name.toLowerCase() : 'the one in use')}. A gain or loss exists only when coins leave.</div>
+    <table class="mtable" id="plan-table"><thead><tr><th>Held</th><th class="num">Amount</th><th class="num">Cost</th><th class="num">Worth now</th><th class="num">If sold today</th></tr></thead><tbody>
+      ${line('Over twelve months', P.long, au ? 'a gain here is discounted for a person, a trust or a fund' : '')}${line('Twelve months or less', P.short, au ? 'a gain here is not discounted' : '')}${line('Averaged', P.undated, 'average cost keeps no dates, so the holding period cannot be told')}</tbody></table>
+    ${P.unknown > 0.5 ? `<div class="muted" style="font-size:13px">${planAmt(P.unknown)} more is held with no cost or no price known yet, and is left out of the figures above.</div>` : ''}
+    ${P.losses > 0.005 ? `<div style="font-size:13.5px" id="plan-losses">Parcels now worth less than they cost: <b>${money(P.losses, ccy)}</b> of unrealised loss. A loss counts only once the coins are disposed of.</div>` : ''}
+    <div class="cap" style="margin-top:8px">Passing twelve months in the next 90 days</div>
+    ${P.soon.length ? `<table class="mtable" id="plan-soon"><thead><tr><th>From</th>${many ? '<th>Vault</th>' : ''}<th class="num">Amount</th><th class="num">Gain today</th></tr></thead><tbody>${P.soon.slice(0, 12).map(s => `<tr><td>${day(s.turns)}<small class="muted" style="display:block">in ${Math.max(0, Math.ceil((s.turns - Date.now() / 1000) / 86400))} days</small></td>${many ? `<td>${esc(s.vault)}</td>` : ''}<td class="num">${planAmt(s.sats)}</td><td class="num">${gl(s.gain)}</td></tr>`).join('')}</tbody></table>${P.soon.length > 12 ? `<div class="muted" style="font-size:13px">and ${sats(P.soon.length - 12)} more after these.</div>` : ''}` : '<div class="muted" style="font-size:13.5px" id="plan-soon-none">Nothing held crosses twelve months in the next 90 days.</div>'}
+    <div class="muted" style="font-size:12.5px">${P.method === 'fifo' ? 'Under first in, first out the oldest parcels leave first, whichever coins a payment spends. ' : P.method === 'utxo' ? 'Which parcels leave depends on the coins a payment spends: Send shows the cost of the coins chosen before anything is signed. ' : ''}A description of what is held, not advice.</div>`;
+}
 async function paintPrivacy(sc, me) {
   const box = $('#acc-privacy');
   if (!provReady()) await new Promise(r => provReady(r));
@@ -5481,7 +5528,7 @@ async function renderAccounting() {
     row.querySelector('button').onclick = () => { openVault(d.vault, 'activity'); openTx(d.txid); }; list.appendChild(row); }
   reps.hidden = false;
   const attr = ent ? `data-scope="entity" data-id="${esc(ent.id)}"` : 'data-scope="all"';
-  paintLossCase(sc, y); paintPrivacy(sc, me);
+  paintLossCase(sc, y); paintPlan(sc); paintPrivacy(sc, me);
   reps.innerHTML = `<div class="label">Reports</div><div class="muted" style="font-size:13.5px">${missing.length ? `<span class="warn">${sats(missing.length)} to finish first:</span> a report saved now carries the gaps above.` : 'Ready: nothing is missing for this year.'}</div>
     <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn small" type="button" data-cgt-report ${attr}>Gains and losses report</button><button class="btn small" type="button" data-loss-report ${attr}>Stolen and lost report</button><button class="btn small" type="button" data-prov-report ${attr}>Who can link the coins</button><button class="btn small" type="button" id="acc-csv">This year as CSV</button></div><div class="muted saved-line" id="acc-csv-said" role="status"></div>`;
   $('#acc-csv').onclick = async () => {
