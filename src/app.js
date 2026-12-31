@@ -116,7 +116,7 @@ const VTABS = [['Summary', ['home'], [['home', 'Summary']]], ['Activity', ['acti
   ['Coins', ['coins', 'addresses', 'own'], [['coins', 'Coins'], ['addresses', 'Addresses']]],
   ['Keys', ['keys', 'backup'], [['keys', 'Keys'], ['backup', 'Backup']]],
   ['More', ['vault', 'messages'], [['vault', 'Vault settings'], ['messages', 'Messages']]]];
-const SEC_TABS = [['Vaults', ['security']], ['Keys', ['allkeys']], ['Places', ['places', 'place']], ['Recovery', ['recovery']]];
+const SEC_TABS = [['Vaults', ['security']], ['Keys', ['allkeys']], ['Places', ['places', 'place']], ['Recovery', ['recovery']], ['Engraving', ['engrave']]];
 function paintVtabs(name) {
   const box = $('#vtabs'), inV = !!vault && !APP_LEVEL.has(name);
   // Security is one section of the whole profile: its vaults, its keys and the places they are kept, as tabs
@@ -169,7 +169,7 @@ function show(name) {
   const first = ['setup', 'restore'].includes(name) && !vault;
   $('#welcome').hidden = true; $('#shell').hidden = false;
   $$('.screen').forEach(s => s.classList.toggle('on', s.id === 's-' + name));
-  const navName = name === 'sign' ? (paintCrumbs.via || 'send') : name === 'tx' ? 'activity' : ['allkeys', 'places', 'place', 'recovery'].includes(name) ? 'security' : name;   // Sign has no sidebar entry of its own: light the screen it came from
+  const navName = name === 'sign' ? (paintCrumbs.via || 'send') : name === 'tx' ? 'activity' : ['allkeys', 'places', 'place', 'recovery', 'engrave'].includes(name) ? 'security' : name;   // Sign has no sidebar entry of its own: light the screen it came from
   $$('.nav[data-go]').forEach(n => n.classList.toggle('on', n.dataset.go === navName));
   // the vault you are in stays lit on every screen that is about it, matching the breadcrumb; not while making another, nor in app settings
   // a watched wallet has no keys here: the screens that would sign are not offered at all
@@ -186,7 +186,7 @@ function show(name) {
   const inVault = vault && !APP_LEVEL.has(name);
   paintVtabs(name);
   $$('#vault-tabs .nav').forEach(n => n.classList.toggle('on', !!inVault && n.dataset.vault === vault.name));
-  $('#title').textContent = { overview: 'All vaults', home: vault ? vault.name : 'Vault', activity: 'Activity', send: 'Send', receive: 'Receive', coins: 'Coins', addresses: 'Addresses', vault: 'Vault settings', backup: 'Backup', keys: 'Keys', settings: 'App settings', places: 'Places', security: 'Security', accounting: 'Accounting', add: 'Add a holding', allact: 'Activity', recovery: 'Recovery', contacts: 'Saved addresses', entities: 'Owners', allkeys: 'Keys', setup: 'A new vault', restore: addGo.title || 'Restore a vault', sign: 'Sign', messages: 'Messages' }[name] || '';
+  $('#title').textContent = { overview: 'All vaults', home: vault ? vault.name : 'Vault', activity: 'Activity', send: 'Send', receive: 'Receive', coins: 'Coins', addresses: 'Addresses', vault: 'Vault settings', backup: 'Backup', keys: 'Keys', settings: 'App settings', places: 'Places', security: 'Security', accounting: 'Accounting', add: 'Add a holding', allact: 'Activity', recovery: 'Recovery', engrave: 'Engraving', contacts: 'Saved addresses', entities: 'Owners', allkeys: 'Keys', setup: 'A new vault', restore: addGo.title || 'Restore a vault', sign: 'Sign', messages: 'Messages' }[name] || '';
   $('#title-edit').hidden = !(name === 'home' && vault); $('#title-input').hidden = true; $('#title').hidden = false;
   if (name === 'own') $('#title').textContent = ownState.kind === 'split' ? 'Split coin' : 'Combine coins';
   if (name === 'entity') $('#title').textContent = (entityOf(entPage) || {}).name || 'Owner';
@@ -232,7 +232,7 @@ function show(name) {
 }
 document.addEventListener('click', (e) => { const go = e.target.closest('[data-go]'); if (go) { if (go.dataset.k) { setup = { k: +go.dataset.k, n: +go.dataset.n, keys: [], network: store.settings.network }; } show(go.dataset.go); } });
 // where you are, and the way back: Vaults › this vault › Send › Sign
-const APP_LEVEL = new Set(['setup', 'restore', 'settings', 'overview', 'places', 'place', 'entities', 'entity', 'allkeys', 'security', 'accounting', 'add', 'allact', 'recovery', 'contacts']);
+const APP_LEVEL = new Set(['setup', 'restore', 'settings', 'overview', 'places', 'place', 'entities', 'entity', 'allkeys', 'security', 'accounting', 'add', 'allact', 'recovery', 'contacts', 'engrave']);
 let keyFrom = null, entPage = null, placePage = null;
 const entityOf = (id) => (store.entities || []).find(e => e.id === id) || null;
 function paintCrumbs(name) {
@@ -247,11 +247,11 @@ function paintCrumbs(name) {
     if ((name === 'coins' && recPage.kind === 'coin') || (name === 'addresses' && recPage.kind === 'addr')) trail.push([name === 'coins' ? 'Coins' : 'Addresses', name]);
     if (name === 'keys' && recPage.kind === 'key') trail.push(['Keys', 'keys']);
   }
-  if (['allkeys', 'places', 'place', 'recovery'].includes(name)) trail.push(['Security', 'security']);
+  if (['allkeys', 'places', 'place', 'recovery', 'engrave'].includes(name)) trail.push(['Security', 'security']);
   else if (APP_LEVEL.has(name) && !['setup', 'restore'].includes(name)) trail.push(['Any Two Keys', null]);
   if (name === 'entity') trail.push(['Owners', 'entities']);
   if (name === 'place') trail.push(['Places', 'places']);
-  const here = { home: '', send: 'Send', receive: 'Receive', backup: 'Backup', keys: recPage.kind === 'key' ? recPage.leaf : 'Keys', settings: 'App settings', places: 'Places', security: 'Security', accounting: 'Accounting', add: 'Add a holding', allact: 'Activity', recovery: 'Recovery', contacts: 'Saved addresses', entities: 'Owners', allkeys: 'Keys', entity: (entityOf(entPage) || {}).name || 'Entity', place: ((store.places || []).find(p => p.id === placePage) || {}).name || 'Location', own: ownState.kind === 'split' ? 'Split coin' : 'Combine coins', setup: 'New vault', restore: addGo.title || 'Bring back a vault', sign: 'Sign', messages: 'Messages', tx: name === 'tx' && vault && txView.txid ? txShort() : '', coins: recPage.kind === 'coin' ? recPage.leaf : '', addresses: recPage.kind === 'addr' ? recPage.leaf : '' }[name] || '';
+  const here = { home: '', send: 'Send', receive: 'Receive', backup: 'Backup', keys: recPage.kind === 'key' ? recPage.leaf : 'Keys', settings: 'App settings', places: 'Places', security: 'Security', accounting: 'Accounting', add: 'Add a holding', allact: 'Activity', recovery: 'Recovery', engrave: 'Engraving', contacts: 'Saved addresses', entities: 'Owners', allkeys: 'Keys', entity: (entityOf(entPage) || {}).name || 'Entity', place: ((store.places || []).find(p => p.id === placePage) || {}).name || 'Location', own: ownState.kind === 'split' ? 'Split coin' : 'Combine coins', setup: 'New vault', restore: addGo.title || 'Bring back a vault', sign: 'Sign', messages: 'Messages', tx: name === 'tx' && vault && txView.txid ? txShort() : '', coins: recPage.kind === 'coin' ? recPage.leaf : '', addresses: recPage.kind === 'addr' ? recPage.leaf : '' }[name] || '';
   const el = $('#crumbs'); el.hidden = !trail.length;
   // separators only BETWEEN crumbs: a screen with no name of its own (Home, Activity) used to end in a dangling ›
   const html = trail.map(([t, go]) => (go ? `<a tabindex="0" role="link" data-crumb="${go}">${esc(t)}</a>` : `<span>${esc(t)}</span>`)).join('<span class="sep">›</span>') + (here ? `<span class="sep sep-here">›</span><span class="here">${esc(here)}</span>` : '');
@@ -3082,7 +3082,7 @@ async function paintAttention() {
   if (store.last_psbt && !store.last_message) { for (const v of store.vaults) { let st = null; try { st = await invoke('spend_ceremony', { name: v.name }); } catch { break; } if (st && st.ours) { items.push({ text: `<b>${esc(v.name)}</b> has a payment waiting for signatures: ${st.have} of ${st.need}${st.ready ? ', ready to send' : ''}.`, btn: 'Continue signing', go: () => openVault(v.name, 'sign') }); break; } } }
   if (me !== paintAttention.seq) return;
   { const r = typeof syncRemoval === 'function' ? syncRemoval() : null;   // a sync that stopped rather than take holdings away
-    if (r) items.unshift({ text: `<b>Sync has stopped.</b> It would remove ${r.names.map(n => `<b>${esc(n)}</b>`).join(', ')} from this device. Nothing has been changed.`, btn: 'Decide', go: () => { paintSetSections.cur = 'profile'; show('settings'); } }); }
+    if (r) items.unshift({ text: `<b>Sync has stopped.</b> It would remove ${r.names.map(n => `<b>${esc(n)}</b>`).join(', ')} from this device. Nothing has been changed.`, btn: 'Decide', go: () => { paintSetSections.cur = 'sync'; show('settings'); } }); }
   const props = (transferView.proposals || []);
   if (props.length) { const names = [...new Set(props.flatMap(p => [p.pair.from, p.pair.to]))].filter(n => store.vaults.some(v => v.name === n)); items.push({ text: `<b>${sats(props.length)} possible transfer${props.length === 1 ? '' : 's'}</b> between your own vaults to confirm. Until then each side counts as a payment and a deposit.`, btn: 'Review', go: () => openVault(names[0], 'activity') }); }
   for (const [n, why] of Object.entries(paintAttention.failed || {})) if (store.vaults.some(v => v.name === n)) items.push({ text: `<b>${esc(n)}</b> could not be read: ${esc(why)}.`, btn: 'Open it', go: () => openVault(n) });
@@ -5734,6 +5734,18 @@ function fundWords(e) {
   const who = f.ms.map(m => { const a = ageOf(m.born); return `${memberName(m)}${a !== null ? `, ${a}` : ''} · ${PHASE_WORDS[m.phase] || m.phase}${m.share ? ` · ${m.share}% of the fund` : ''}`; }).join('<br>');
   return `${who}<br><span style="display:block;margin-top:4px">Retirement-phase share: <b>${f.exempt}%</b>${f.shared && Math.abs(f.shared - 100) > 0.5 ? ` (shares add to ${f.shared}%, not 100)` : ''} — that share of the fund\u2019s net capital gain is exempt${f.mixed ? '; with members in both phases an unsegregated fund needs an actuarial certificate, and its percentage governs' : ''}.</span>${f.flags.length ? `<span style="display:block;margin-top:4px">${f.flags.map(esc).join('<br>')}</span>` : ''}`;
 }
+// A fund's members or a trust's beneficiaries as a table: one row each, the shares totalled, and what the total
+// means said under it. The sentence the reports use (fundWords, trustWords) is what follows the last <br>.
+function membersTable(e) {
+  const fund = e.kind === 'smsf', list = e.members || [];
+  if (!list.length) return `<div class="muted" style="font-size:13px">${fund ? 'No members recorded yet.' : 'No beneficiaries recorded yet.'} <button type="button" class="linkish" data-ent-edit>Add them</button> with ${fund ? 'their phase and share of the fund' : 'what they are and their intended share of the gain'}.</div>`;
+  const total = list.reduce((a, m) => a + (m.share || 0), 0), words = fund ? fundWords(e) : trustWords(e), tail = words.slice(words.lastIndexOf('<br>') + 4);
+  const row = (m) => { const linked = m.entity && entityOf(m.entity), a = ageOf((linked && linked.born) || m.born);
+    return `<tr><td>${memberName(m)}</td><td class="num">${a !== null ? a : '<span class="muted">\u2014</span>'}</td><td>${fund ? esc(PHASE_WORDS[m.phase] || m.phase || '') : esc(kindWord(m.kind || 'person').toLowerCase())}</td><td class="num">${m.share ? m.share + '%' : '<span class="muted">not set</span>'}</td></tr>`; };
+  return `<table class="mtable" id="ent-members"><thead><tr><th>${fund ? 'Member' : 'Beneficiary'}</th><th class="num">Age</th><th>${fund ? 'Phase' : 'What they are'}</th><th class="num">${fund ? 'Share of the fund' : 'Share of the gain'}</th></tr></thead>
+    <tbody>${list.map(row).join('')}</tbody><tfoot><tr><td colspan="3">${sats(list.length)} ${fund ? 'member' : 'beneficiar'}${list.length === 1 ? (fund ? '' : 'y') : (fund ? 's' : 'ies')}</td><td class="num${Math.abs(total - 100) > 0.5 ? ' warn' : ''}">${total}%</td></tr></tfoot></table>
+    <div class="muted" style="font-size:13px;margin-top:6px">${tail}</div>`;
+}
 function renderEntity() {
   const card = $('#entity-card'), e = entityOf(entPage);
   if (!e) { card.innerHTML = '<div class="muted">That owner is no longer here.</div><div class="row"><button class="btn small" type="button" data-go="entities">All owners</button></div>'; $('#ent-summary').innerHTML = ''; return; }
@@ -5742,7 +5754,7 @@ function renderEntity() {
   card.innerHTML = `<div class="txnav"><button class="btn small" type="button" data-go="entities">‹ All owners</button><span class="muted">${esc(e.name)}</span><span></span></div>
     <div class="guide-row"><div class="guide" style="display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:140px;flex-basis:200px">${iconHtml('entity', e.id, 72, entGlyph(e), true)}</div><div class="guide-body">
       <div class="cer-act-title">${esc(e.name)}</div><div class="ent-kind">${esc(kindWord(e.kind))}${e.kind === 'person' && ageOf(e.born) !== null ? ` · ${ageOf(e.born)}` : ''}</div>${e.note ? `<div style="font-size:13.5px;white-space:pre-wrap">${esc(e.note)}</div>` : ''}
-      ${e.kind === 'smsf' ? `<div class="label" style="margin-top:6px">Its members</div><div class="muted" style="font-size:13px">${fundWords(e)}</div>` : e.kind === 'trust' ? `<div class="label" style="margin-top:6px">Its beneficiaries</div><div class="muted" style="font-size:13px">${trustWords(e)}</div>` : ''}
+      ${e.kind === 'smsf' || e.kind === 'trust' ? `<div class="label" style="margin-top:6px">${e.kind === 'smsf' ? 'Its members' : 'Its beneficiaries'}</div>${membersTable(e)}` : ''}
       <div class="label" style="margin-top:6px">Its vaults</div>
       <div class="tp-list" style="margin-top:0">${vs.length ? vs.map(v => `<div class="tp rowpick" data-go-vault="${esc(v.name)}" role="link" tabindex="0"><div class="tp-what"><div class="tp-head"><b>${esc(v.name)}</b> <span class="muted">· ${esc(kindOfVault(v))}${v.network !== 'mainnet' ? ' · ' + esc(v.network) : ''}</span></div></div><div class="tp-act"><button type="button" class="linkish" data-disown="${esc(v.name)}">Not its owner</button></div></div>`).join('') : '<div class="muted" style="font-size:13px">No vault yet. Claim one from the list below, or from its Vault settings.</div>'}</div>
       ${(() => { const un = store.vaults.filter(v => !v.entity || !entityOf(v.entity)); return `<details class="adv" id="ent-unowned" style="margin-top:8px"${vs.length ? '' : ' open'}><summary>Vaults with no owner yet · ${sats(un.length)}</summary><div class="tp-list" style="margin-top:8px">${un.length ? un.map(v => `<div class="tp"><div class="tp-what"><div class="tp-head"><b>${esc(v.name)}</b> <span class="muted">· ${esc(kindOfVault(v))}${v.network !== 'mainnet' ? ' · ' + esc(v.network) : ''}</span></div></div><div class="tp-act"><button type="button" class="btn small" data-claim="${esc(v.name)}">Its owner</button></div></div>`).join('') : '<div class="muted" style="font-size:13px">Every vault has an owner.</div>'}</div></details>`; })()}
@@ -5756,6 +5768,7 @@ function renderEntity() {
   $$('#entity-card [data-claim]').forEach(b => b.onclick = () => vaultEntitySet(b.dataset.claim, e.id, renderEntity));
   $$('#entity-card [data-disown]').forEach(b => b.onclick = () => vaultEntitySet(b.dataset.disown, null, renderEntity));
   $('#ent-acc').onclick = () => { accState.who = e.id; show('accounting'); };
+  $$('#entity-card [data-ent-edit]').forEach(b => b.onclick = () => $('#ent-edit').click());
   $('#ent-edit').onclick = () => entityForm($('#ent-form'), e, () => renderEntity());
   askTwice($('#ent-del'), 'Forget this owner? Its vaults stay; they are simply unassigned again.', 'Yes, forget it', async () => { try { store = await invoke('entity_delete', { id: e.id }); show('entities'); } catch (err) { fail(err); } });
   const main = vs.filter(v => v.network === 'mainnet').map(v => v.name), sum = $('#ent-summary');
@@ -7094,9 +7107,8 @@ function paintMethodPreview() {
 // ---------- Settings in sections: the cards are the ones that were always here, shown a section at a time ----------
 // Each card is filed by its heading. "Find a setting" looks through every card's words, whatever section it is in.
 const SET_SECS = [['conn', 'Connections', ['What this app talks to', 'Working offline', 'Network', 'Servers', 'Your own servers', 'Public records', 'Addresses']],
-  ['profile', 'Profile and sync', ['This profile', 'Sync', 'Copies kept on this device']], ['lock', 'Lock and privacy', ['Lock', 'Where payments were made']],
-  ['acct', 'Accounting', ['Which coins a payment is taken to be', 'Currency']], ['show', 'Display and alerts', ['Appearance', 'What the sidebar shows', 'Notifications']],
-  ['tools', 'Recovery and tools', ['Proving a vault can be recovered', 'Engrave anything']], ['about', 'About', ['About']]];
+  ['profile', 'Profile', ['This profile', 'Copies kept on this device']], ['sync', 'Sync', ['Sync']], ['lock', 'Lock and privacy', ['Lock', 'Where payments were made']],
+  ['acct', 'Accounting', ['Which coins a payment is taken to be', 'Currency']], ['show', 'Display', ['Appearance', 'What the sidebar shows']], ['alerts', 'Alerts', ['Notifications']], ['about', 'About', ['About']]];
 // The copies of this profile's file kept on this device. Each says what it holds that is not here now, and that
 // can be brought back: added to what is here, never put over it.
 async function paintCopies() {
@@ -7117,12 +7129,13 @@ async function paintCopies() {
 function setSecState(id) {
   const st = (store && store.settings) || {};
   if (id === 'conn') return st.offline ? ['Working offline: nothing is contacted', true] : [`${netName()} \u00b7 ${st.custom ? 'your own servers' : 'the built-in servers'}`, false];
-  if (id === 'profile') { const stopped = typeof syncRemoval === 'function' && syncRemoval(), err = typeof syncPaint === 'function' && syncPaint.err;
+  if (id === 'profile') return [profile && profile.name ? profile.name : 'This device', false];
+  if (id === 'sync') { const stopped = typeof syncRemoval === 'function' && syncRemoval(), err = typeof syncPaint === 'function' && syncPaint.err;
     return stopped ? ['Sync has stopped and needs an answer', true] : err ? ['The last sync did not go through', true] : typeof syncInfo !== 'undefined' && syncInfo && syncInfo.on ? [`Syncing \u00b7 last ${syncWhen(syncInfo.last)}`, false] : ['Kept on this device only', false]; }
   if (id === 'lock') return lockInfo && lockInfo.sealed ? [lockInfo.idle_minutes ? `Locks after ${lockInfo.idle_minutes} minute${lockInfo.idle_minutes === 1 ? '' : 's'} idle` : 'Locks only when asked', false] : ['Not sealed on this device', false];
   if (id === 'acct') return [`${fiatCcy() || 'No currency'} \u00b7 ${({ utxo: 'the coins actually spent', fifo: 'first in, first out', avg: 'average cost' })[st.cost_method || 'utxo'] || st.cost_method}`, !fiatCcy()];
   if (id === 'show') return [({ auto: 'Follows this computer', light: 'Light', dark: 'Dark' })[themePref()] || '', false];
-  if (id === 'tools') return ['Engraving', false];
+  if (id === 'alerts') return ['When coins arrive or leave', false];
   return ['v0.1 research build', false];
 }
 function paintSetSections() {
@@ -7162,7 +7175,7 @@ function paintTalks() {
   ];
   const sync = $('#sync-card') && !$('#sync-card').hidden, places = $('#loc-on') && $('#loc-on').classList.contains('on');
   $('#talks-body').innerHTML = `<table class="tbl" id="talks-table"><thead><tr><th>What</th><th>Where</th><th>What is sent</th><th class="r">Now</th></tr></thead><tbody>${rows.map(([what, where, sent]) => `<tr><td><b style="font-family:var(--display);font-weight:600">${esc(what)}</b></td><td class="mono" style="font-size:12px;overflow-wrap:anywhere">${where ? esc(where) : '<span class="muted">none set</span>'}</td><td class="muted" style="font-size:13px">${sent}</td><td class="r">${!where ? '<span class="muted">off</span>' : off ? '<span class="muted">paused</span>' : '<span class="ok">on</span>'}</td></tr>`).join('')}</tbody></table>
-    <div class="muted" style="font-size:13px;margin-top:10px">${off ? '<b>Work offline is on:</b> none of these is contacted until it is turned off. ' : ''}${sync ? 'This profile also syncs to its host; that is described under Profile and sync. ' : ''}${places ? 'Keeping where payments were made is on, which uses a map and place search; see Lock and privacy. ' : ''}This table is drawn from the settings as they stand, so a change below shows here at once.</div>`;
+    <div class="muted" style="font-size:13px;margin-top:10px">${off ? '<b>Work offline is on:</b> none of these is contacted until it is turned off. ' : ''}${sync ? 'This profile also syncs to its host; that is described under Sync. ' : ''}${places ? 'Keeping where payments were made is on, which uses a map and place search; see Lock and privacy. ' : ''}This table is drawn from the settings as they stand, so a change below shows here at once.</div>`;
 }
 // A setting kept at once says so under its control, with Undo. It waits until the control really holds the new
 // value (a save that failed leaves it as it was, and the problem bar says why), so "Saved" is never a guess.

@@ -516,6 +516,21 @@
       <div class="card" id="rec-main" hidden></div>
     </section>
 
+    <section id="s-engrave" class="screen">
+      <div style="max-width:720px">
+      <div class="card" id="any-card"><div class="label">Engrave anything</div>
+            <div class="muted" style="font-size:13px">A SeedHammer v1 on a USB cable hammers text or line art onto a metal plate: a label for a drawer, a logo, a line to remember. Nothing about a vault goes on these unless you type it.</div>
+            <div class="stack tight" style="max-width:520px">
+              <div class="row" style="gap:10px;align-items:center"><span class="cap">Plate</span><div class="seg" id="any-plate" role="radiogroup"><button type="button" data-plate="1" aria-pressed="true">SH-02 · 85×85</button><button type="button" data-plate="2" aria-pressed="false">SH-03 · 85×134</button></div></div>
+              <div class="field"><label class="cap" for="any-text">Text, one line each (capitals, digits and a little punctuation — the engraver's one font)</label><textarea id="any-text" rows="3" spellcheck="false" placeholder="FAMILY VAULT&#10;KEEP DRY"></textarea></div>
+              <div class="row" style="gap:8px;align-items:center"><span class="cap">Size</span><div id="any-size"><button type="button" class="vchip" data-pt="9" aria-pressed="false">3 mm</button><button type="button" class="vchip" data-pt="12" aria-pressed="true">4 mm</button><button type="button" class="vchip" data-pt="18" aria-pressed="false">6 mm</button><button type="button" class="vchip" data-pt="27" aria-pressed="false">9 mm</button></div></div>
+              <label class="dropzone slim" id="any-svg"><input type="file" accept=".svg,image/svg+xml" hidden><span class="dz-main">Drop an SVG drawing here</span><span class="dz-sub">or <u>choose one</u> · outlines only, scaled to fit</span></label>
+              <div class="row"><button type="button" class="btn small" id="any-go">Lay it out</button></div>
+            </div>
+          </div>
+      </div>
+    </section>
+
     <section id="s-places" class="screen">
       <div class="card" id="places-gate" hidden></div>
       <div id="places-main" hidden>
@@ -880,7 +895,7 @@
             <div class="field"><label class="cap" for="cost-method">Cost method</label><select id="cost-method" style="max-width:420px"><option value="utxo">The coins actually spent (specific identification)</option><option value="fifo">First in, first out</option><option value="average">Average cost (for reference)</option></select></div>
             <div class="muted" style="font-size:13px" id="cost-method-note"></div>
             <details class="adv"><summary>Where this rule can and cannot be chosen</summary><div class="muted" style="font-size:12.5px">This is the taxpayer's rule, so it is set once here. The UK does not allow a choice at all (it pools every wallet together, with same-day and 30-day rules this app does not compute). These are facts about what coins cost and were worth, not a tax position; an accountant decides how they are reported.</div></details></div>
-          <div class="card"><div class="label">Proving a vault can be recovered</div>
+          <div class="card" hidden><div class="label">Proving a vault can be recovered</div>
             <div class="muted" style="font-size:13.5px">How often to be reminded to rehearse a recovery is set in one place: Security, beside the vaults it is about.</div>
             <div class="row"><button class="btn small" type="button" data-go="security">Open Security</button></div><span hidden><select id="drill-every" style="max-width:420px"><option value="30">every 30 days</option><option value="90">every 90 days</option><option value="180">every 6 months</option><option value="365">once a year</option><option value="0">never ask</option></select></span></div>
           <div class="card"><div class="label">Appearance</div><div class="seg" id="theme-pick" role="radiogroup" aria-label="Appearance" style="align-self:flex-start"><button type="button" role="radio" data-theme-is="auto">Follow this computer</button><button type="button" role="radio" data-theme-is="light">Light</button><button type="button" role="radio" data-theme-is="dark">Dark</button></div><div class="muted saved-line" id="theme-said" role="status"></div><div class="muted" style="font-size:13px">Kept on this device only, because it is about this screen.</div></div>
@@ -920,16 +935,6 @@
           <div class="card"><div class="label">Addresses</div>
             <div class="field"><div class="label">Gap limit</div><div class="row" style="gap:10px;align-items:center"><input id="gap-in" inputmode="numeric" style="max-width:110px"><button class="btn" id="gap-save">Save</button><span class="muted" id="gap-said" role="status" aria-live="polite" style="font-size:13px"></span></div></div>
             <div class="muted" style="font-size:13px">How many unused addresses past the last used one a scan looks at, on the receive chain and the change chain each. 20 is the usual. Raise it if you hand out many addresses before any is paid; every scan costs one server query per address.</div></div>
-          <div class="card" id="any-card"><div class="label">Engrave anything</div>
-            <div class="muted" style="font-size:13px">A SeedHammer v1 on a USB cable hammers text or line art onto a metal plate: a label for a drawer, a logo, a line to remember. Nothing about a vault goes on these unless you type it.</div>
-            <div class="stack tight" style="max-width:520px">
-              <div class="row" style="gap:10px;align-items:center"><span class="cap">Plate</span><div class="seg" id="any-plate" role="radiogroup"><button type="button" data-plate="1" aria-pressed="true">SH-02 · 85×85</button><button type="button" data-plate="2" aria-pressed="false">SH-03 · 85×134</button></div></div>
-              <div class="field"><label class="cap" for="any-text">Text, one line each (capitals, digits and a little punctuation — the engraver's one font)</label><textarea id="any-text" rows="3" spellcheck="false" placeholder="FAMILY VAULT&#10;KEEP DRY"></textarea></div>
-              <div class="row" style="gap:8px;align-items:center"><span class="cap">Size</span><div id="any-size"><button type="button" class="vchip" data-pt="9" aria-pressed="false">3 mm</button><button type="button" class="vchip" data-pt="12" aria-pressed="true">4 mm</button><button type="button" class="vchip" data-pt="18" aria-pressed="false">6 mm</button><button type="button" class="vchip" data-pt="27" aria-pressed="false">9 mm</button></div></div>
-              <label class="dropzone slim" id="any-svg"><input type="file" accept=".svg,image/svg+xml" hidden><span class="dz-main">Drop an SVG drawing here</span><span class="dz-sub">or <u>choose one</u> · outlines only, scaled to fit</span></label>
-              <div class="row"><button type="button" class="btn small" id="any-go">Lay it out</button></div>
-            </div>
-          </div>
           <div class="card" id="places-card"><div class="label">Where payments were made</div>
             <div class="row" style="justify-content:space-between;flex-wrap:nowrap;gap:16px"><div style="font-family:var(--display);font-weight:600;font-size:14px;min-width:0">Keep where each payment was made<small class="muted" style="display:block;font-weight:400;font-family:var(--serif);font-size:13px">From this computer's Location Services, kept with the transaction's label: encrypted here and in your backup, sent nowhere else. Which computer it was made on is always kept.</small></div><div class="toggle" id="loc-on" role="switch" tabindex="0" aria-label="Keep where each transaction was made"><i></i></div></div>
             <div class="row" style="justify-content:space-between;flex-wrap:nowrap;gap:16px" id="loc-exact-row"><div style="font-family:var(--display);font-weight:600;font-size:14px;min-width:0">Keep the exact spot<small class="muted" style="display:block;font-weight:400;font-family:var(--serif);font-size:13px">Off: rounded to about 110 metres, which is enough to say which street.</small></div><div class="toggle" id="loc-exact" role="switch" tabindex="0" aria-label="Keep the exact spot"><i></i></div></div>
