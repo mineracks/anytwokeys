@@ -4041,7 +4041,7 @@ function sendFields() {
 // What the Send form says, as one string: a built spend remembers it, so a later edit to the form is seen for what it is.
 const sendKey = () => { const f = sendFields(); return JSON.stringify([f.to, f.all, f.all ? 0 : f.amount, feeLevel, feeLevel === 'custom' ? f.rate : 0, [...coinPick].sort()]); };
 let sendStale = false;
-function sendUnbuild() { if (built && built.key) built = null; $('#build-btn').textContent = 'Build transaction'; $('#build-btn').onclick = buildSpend; sendLock(false); }
+function sendUnbuild() { if (built && built.key) built = null; $('#build-btn').textContent = 'Review this payment'; $('#build-btn').onclick = buildSpend; sendLock(false); }
 // Once a payment is built its details are held: the boxes cannot be typed in, and "Change the details" is the one way
 // to alter them. It gives up the built payment, and says so first when signatures are already on it.
 function sendLock(on) {
@@ -4189,7 +4189,7 @@ async function buildSpend() {
 function sendReset() {
   built = null; sendStale = false; coinPick.clear(); sendPrev = null; sendPrevErr = ''; sendSay(''); sendLock(false);
   $('#send-to').value = ''; $('#send-amount').value = ''; $('#send-amount').disabled = false; $('#send-all').checked = false; $('#send-unit').value = 'sats'; paintSendUnit();
-  $('#build-btn').textContent = 'Build transaction'; $('#build-btn').onclick = buildSpend;
+  $('#build-btn').textContent = 'Review this payment'; $('#build-btn').onclick = buildSpend;
 }
 
 // ---------- sign ----------
