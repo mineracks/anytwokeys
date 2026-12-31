@@ -114,7 +114,7 @@ function problemsAge() { for (const p of [...$('#problems').children]) { if (p.d
 // which are kept out of sight for that); the tabs are drawn from what those rules left.
 const VTABS = [['Summary', ['home'], [['home', 'Summary']]], ['Activity', ['activity', 'tx'], [['activity', 'Activity']]],
   ['Coins', ['coins', 'addresses', 'own'], [['coins', 'Coins'], ['addresses', 'Addresses']]],
-  ['Keys', ['keys', 'backup'], [['keys', 'Keys'], ['backup', 'Backup']]],
+  ['Keys', ['keys', 'backup', 'metal'], [['keys', 'Keys'], ['backup', 'Backup'], ['metal', 'Shares and metal']]],
   ['More', ['vault', 'messages'], [['vault', 'Vault settings'], ['messages', 'Messages']]]];
 const SEC_TABS = [['Vaults', ['security']], ['Keys', ['allkeys']], ['Places', ['places', 'place']], ['Recovery', ['recovery']], ['Engraving', ['engrave']]];
 function paintVtabs(name) {
@@ -130,7 +130,8 @@ function paintVtabs(name) {
   $('#vt-tabs').innerHTML = VTABS.map(([label, screens, subs]) => { const open = subs.filter(([go]) => can(go)); if (!open.length) return '';
     const on = screens.includes(name);
     if (on && open.length > 1) sub = open.map(([go, l]) => `<button type="button" data-go="${go}"${go === name || (go === 'coins' && name === 'own') ? ' aria-current="page"' : ''}>${l}</button>`).join('');
-    return `<button type="button" data-go="${open[0][0]}"${on ? ' aria-current="page"' : ''}>${open.length === 1 ? open[0][1] : label}</button>`; }).join('');
+    // the group's own name only when its first screen is there: a wallet with no Keys screen has a Backup tab, not a Keys one
+    return `<button type="button" data-go="${open[0][0]}"${on ? ' aria-current="page"' : ''}>${open.length === 1 || open[0][0] !== subs[0][0] ? open[0][1] : label}</button>`; }).join('');
   $('#vt-sub').innerHTML = sub; $('#vt-sub').hidden = !sub;
   $('#vt-act').innerHTML = (can('send') ? `<button type="button" class="btn small${name === 'send' || name === 'sign' ? ' primary' : ''}" data-go="send">Send</button>` : '') + (can('receive') ? `<button type="button" class="btn small${name === 'receive' ? ' primary' : ''}" data-go="receive">Receive</button>` : '');
 }
@@ -183,13 +184,13 @@ function show(name) {
   for (const go of ['send', 'messages', 'keys']) $$(`.nav[data-go=${go}], #s-home [data-go=${go}]`).forEach(n => { n.hidden = watched; });
   // Backup is about a vault's keys and its recovery line. A statement, a node or an exchange account has neither:
   // what the app holds of it is its history, which is kept with the profile.
-  $$('.nav[data-go=backup]').forEach(n => { n.hidden = !!(vault && (vault.statement || vault.node || vault.exchange)); });
+  $$('.nav[data-go=backup], .nav[data-go=metal]').forEach(n => { n.hidden = !!(vault && (vault.statement || vault.node || vault.exchange)); });
   // Receive is real for a watched wallet of one key — those addresses ARE its own — but means nothing for Muun or Spark
   $$('.nav[data-go=receive], #s-home [data-go=receive]').forEach(n => { n.hidden = !!(vault && (vault.muun || vault.spark || vault.liquid || vault.statement || vault.node || vault.exchange)); });
   const inVault = vault && !APP_LEVEL.has(name);
   paintVtabs(name);
   $$('#vault-tabs .nav').forEach(n => n.classList.toggle('on', !!inVault && n.dataset.vault === vault.name));
-  $('#title').textContent = { overview: 'All vaults', home: vault ? vault.name : 'Vault', activity: 'Activity', send: 'Send', receive: 'Receive', coins: 'Coins', addresses: 'Addresses', vault: 'Vault settings', backup: 'Backup', keys: 'Keys', settings: 'App settings', places: 'Places', security: 'Security', accounting: 'Accounting', add: 'Add a holding', allact: 'Activity', recovery: 'Recovery', engrave: 'Engraving', contacts: 'Saved addresses', entities: 'Owners', allkeys: 'Keys', setup: 'A new vault', restore: addGo.title || 'Restore a vault', sign: 'Sign', messages: 'Messages' }[name] || '';
+  $('#title').textContent = { overview: 'All vaults', home: vault ? vault.name : 'Vault', activity: 'Activity', send: 'Send', receive: 'Receive', coins: 'Coins', addresses: 'Addresses', vault: 'Vault settings', backup: 'Backup', metal: 'Shares and metal', keys: 'Keys', settings: 'App settings', places: 'Places', security: 'Security', accounting: 'Accounting', add: 'Add a holding', allact: 'Activity', recovery: 'Recovery', engrave: 'Engraving', contacts: 'Saved addresses', entities: 'Owners', allkeys: 'Keys', setup: 'A new vault', restore: addGo.title || 'Restore a vault', sign: 'Sign', messages: 'Messages' }[name] || '';
   $('#title-edit').hidden = !(name === 'home' && vault); $('#title-input').hidden = true; $('#title').hidden = false;
   if (name === 'own') $('#title').textContent = ownState.kind === 'split' ? 'Split coin' : 'Combine coins';
   if (name === 'entity') $('#title').textContent = (entityOf(entPage) || {}).name || 'Owner';
@@ -209,7 +210,7 @@ function show(name) {
   if (name === 'coins') { recPageClose('coin'); if (vault && !vault._coins) sync().then(() => Promise.resolve(renderAddresses()).then(renderCoins2)); else Promise.resolve(renderAddresses()).then(renderCoins2); }
   if (name === 'home') { paintImportSaid(); addOwnerApply(); }
   if (name === 'vault') renderVaultSettings();
-  if (name === 'backup') { renderVaultSettings(); renderKeys(); }
+  if (name === 'backup' || name === 'metal') { renderVaultSettings(); renderKeys(); }
   if (name === 'overview') renderOverview();
   if (name === 'send') { paintPaySteps(1); paintSendUnit(); closeBook(); paintTo(); loadFees(); if (vault && !vault._coins) sync().then(() => { renderCoins(); sendPreview(); }); else { renderCoins(); sendPreview(); } paintExtSend(); paintSendFrom(); }
   if (name === 'messages') renderMessages();
@@ -254,7 +255,7 @@ function paintCrumbs(name) {
   else if (APP_LEVEL.has(name) && !['setup', 'restore'].includes(name)) trail.push(['Any Two Keys', null]);
   if (name === 'entity') trail.push(['Owners', 'entities']);
   if (name === 'place') trail.push(['Places', 'places']);
-  const here = { home: '', send: 'Send', receive: 'Receive', backup: 'Backup', keys: recPage.kind === 'key' ? recPage.leaf : 'Keys', settings: 'App settings', places: 'Places', security: 'Security', accounting: 'Accounting', add: 'Add a holding', allact: 'Activity', recovery: 'Recovery', engrave: 'Engraving', contacts: 'Saved addresses', entities: 'Owners', allkeys: 'Keys', entity: (entityOf(entPage) || {}).name || 'Entity', place: ((store.places || []).find(p => p.id === placePage) || {}).name || 'Location', own: ownState.kind === 'split' ? 'Split coin' : 'Combine coins', setup: 'New vault', restore: addGo.title || 'Bring back a vault', sign: 'Sign', messages: 'Messages', tx: name === 'tx' && vault && txView.txid ? txShort() : '', coins: recPage.kind === 'coin' ? recPage.leaf : '', addresses: recPage.kind === 'addr' ? recPage.leaf : '' }[name] || '';
+  const here = { home: '', send: 'Send', receive: 'Receive', backup: 'Backup', metal: 'Shares and metal', keys: recPage.kind === 'key' ? recPage.leaf : 'Keys', settings: 'App settings', places: 'Places', security: 'Security', accounting: 'Accounting', add: 'Add a holding', allact: 'Activity', recovery: 'Recovery', engrave: 'Engraving', contacts: 'Saved addresses', entities: 'Owners', allkeys: 'Keys', entity: (entityOf(entPage) || {}).name || 'Entity', place: ((store.places || []).find(p => p.id === placePage) || {}).name || 'Location', own: ownState.kind === 'split' ? 'Split coin' : 'Combine coins', setup: 'New vault', restore: addGo.title || 'Bring back a vault', sign: 'Sign', messages: 'Messages', tx: name === 'tx' && vault && txView.txid ? txShort() : '', coins: recPage.kind === 'coin' ? recPage.leaf : '', addresses: recPage.kind === 'addr' ? recPage.leaf : '' }[name] || '';
   const el = $('#crumbs'); el.hidden = !trail.length;
   // separators only BETWEEN crumbs: a screen with no name of its own (Home, Activity) used to end in a dangling ›
   const html = trail.map(([t, go]) => (go ? `<a tabindex="0" role="link" data-crumb="${go}">${esc(t)}</a>` : `<span>${esc(t)}</span>`)).join('<span class="sep">›</span>') + (here ? `<span class="sep sep-here">›</span><span class="here">${esc(here)}</span>` : '');
@@ -419,6 +420,18 @@ function idleLock() {
   idleLock.t = setTimeout(() => { if (renderSign.signing) return idleLock(); lockNow(); }, m * 60000);
 }
 for (const ev of ['pointerdown', 'keydown', 'wheel']) document.addEventListener(ev, () => idleLock(), { passive: true, capture: true });
+// One row for a key wherever a key is listed for a job on this device (opening the app, bringing the profile to a
+// new device): its name, what is known about it for that job, and what it also does. The same markup and the same
+// name everywhere, so a key reads as one thing with two jobs and not as two lists that happen to share a word.
+const keyNameOf = (c) => { for (const v of (store && store.vaults) || []) { const k = v.keys.find(k => k.pubkey === c.pubkey); if (k) return k.name; } const r = ((store && store.key_ready) || {})[c.pubkey]; return (r && r.name) || 'key ' + (c.serial || ''); };
+const slotDate = (t) => new Date(t * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+// what a key does besides the job of the list it is shown in: 'lock' (opens the app) or 'sync' (brings the profile)
+function keyAlso(pubkey, listed) {
+  const opens = !!(lockInfo && (lockInfo.cards || []).some(k => k.pubkey === pubkey)), brings = typeof syncInfo !== 'undefined' && !!(syncInfo && syncInfo.on && (syncInfo.cards || []).some(k => k.pubkey === pubkey && !k.stale));
+  return listed === 'lock' ? (brings ? ' \u00b7 also brings this profile to a new device' : '') : (opens ? ' \u00b7 also opens this app' : '');
+}
+const slotRow = (name, small, actions = '') => `<div class="slot"><span><b>${esc(name)}</b><small>${small}</small></span>${actions}</div>`;
+const slotAsk = (name, small, attrs, inputId, button, extra = '') => `<form class="slot add" ${attrs}><span><b>${esc(name)}</b><small>${small}</small></span><span class="row" style="gap:8px"><input type="password" autocomplete="off" placeholder="Key PIN"${inputId ? ` id="${inputId}"` : ''} aria-label="PIN of ${esc(name)}"><button class="btn small" type="submit">${button}</button>${extra}</span></form>`;
 function renderLock() {
   const card = $('#lock-card'); if (!lockInfo || !lockInfo.sealed) { card.hidden = true; return; } card.hidden = false;
   const P = presenceName(), nKeys = lockInfo.cards.length === 1 ? 'one of your keys' : lockInfo.cards.length + ' of your keys';
@@ -431,10 +444,10 @@ function renderLock() {
   $('#lock-touch').classList.toggle('on', lockInfo.touch); $('#lock-touch').setAttribute('aria-checked', lockInfo.touch ? 'true' : 'false'); $('#lock-idle').value = String(lockInfo.idle_minutes);
   const plugged = (cards || []).filter(c => c.pubkey && !lockInfo.cards.some(k => k.pubkey === c.pubkey));
   const cannot = plugged.filter(c => c.secrets === false);
-  const nameOf = (c) => { for (const v of store.vaults) { const k = v.keys.find(k => k.pubkey === c.pubkey); if (k) return k.name; } return 'key ' + (c.serial || ''); };
-  $('#lock-slots').innerHTML = lockInfo.cards.map(k => `<div class="slot"><span><b>${esc(k.name)}</b><small>added ${new Date(k.added * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}</small></span><button class="btn small" type="button" data-slot-x="${esc(k.pubkey)}">Remove</button></div>`).join('')
-    + cannot.map(c => `<div class="slot"><span><b>${esc(nameOf(c))}</b><small>${esc(modelName(c.form, c.nfc))} · ${NO_SECRET}, so it cannot open the app</small></span></div>`).join('')
-    + plugged.filter(c => c.secrets !== false).map((c, i) => `<form class="slot add" data-reader="${esc(c.reader)}"><span><b>${esc(nameOf(c))}</b><small>${inWords(c.form)}</small></span><span class="row" style="gap:8px"><input type="password" autocomplete="off" placeholder="Key PIN" id="lock-add-pin-${i}" aria-label="PIN of ${esc(nameOf(c))}"><button class="btn small" type="submit">Let it open the app</button>${pinpadBtn(c)}</span></form>`).join('')
+  const nameOf = keyNameOf;
+  $('#lock-slots').innerHTML = lockInfo.cards.map(k => slotRow(k.name, `added ${slotDate(k.added)}${keyAlso(k.pubkey, 'lock')}`, `<button class="btn small" type="button" data-slot-x="${esc(k.pubkey)}">Remove</button>`)).join('')
+    + cannot.map(c => slotRow(nameOf(c), `${esc(modelName(c.form, c.nfc))} · ${NO_SECRET}, so it cannot open the app`)).join('')
+    + plugged.filter(c => c.secrets !== false).map((c, i) => slotAsk(nameOf(c), `${inWords(c.form)}${keyAlso(c.pubkey, 'lock')}`, `data-reader="${esc(c.reader)}"`, `lock-add-pin-${i}`, 'Let it open the app', pinpadBtn(c))).join('')
     + (!lockInfo.cards.length && !plugged.length ? '<div class="muted" style="font-size:13px">Plug in a key, or put a card in its reader, to add it.</div>' : '');
   $$('#lock-slots [data-slot-x]').forEach(b => askTwice(b, 'This key will no longer open the app on this computer. It still signs and still restores its vaults.', 'Remove it', async () => { try { lockInfo = await invoke('lock_remove_card', { pubkey: b.dataset.slotX }); renderLock(); } catch (e) { fail(e); } }));
   $$('#lock-slots form').forEach(f => { const inp = f.querySelector('input');
@@ -6469,7 +6482,9 @@ function renderAdd() {
     c.innerHTML = `<div class="addhead">${esc(w.head)}</div><div class="${w.warn ? 'warn' : 'muted'}" style="font-size:14px">${esc(w.say)}</div><div style="font-size:13.5px;flex-grow:1">${esc(w.will)}</div><button type="button" class="btn${w.id === 'vault' ? ' primary' : ''}">${esc(w.btn)}</button>`;
     c.querySelector('button').onclick = w.go; grid.appendChild(c); }
   const others = !!(profile && profilesView && profilesView.profiles.some(p => p.id !== profile.id));
-  $('#add-foot').innerHTML = `New vaults are made on <b>${esc(store.settings.network === 'mainnet' ? 'the main network (real bitcoin)' : store.settings.network + ' (practice coins)')}</b>; change that in App settings.${others ? ' <button type="button" class="linkish" id="add-pull">Or bring a vault across from another profile\u2026</button>' : ''}`;
+  // the network is chosen here, where a vault is made, not in a setting somewhere else
+  const net = store.settings.network;
+  $('#add-foot').innerHTML = `<span class="row" style="gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:6px"><span>New vaults are made on</span><span class="seg" id="add-net" role="radiogroup" aria-label="Network for new vaults"><button type="button" role="radio" data-net="mainnet" aria-checked="${net === 'mainnet'}">The main network · real bitcoin</button><button type="button" role="radio" data-net="signet" aria-checked="${net === 'signet'}">Signet · practice coins</button></span><span class="muted" id="add-net-said" role="status" aria-live="polite" style="font-size:13px"></span></span>${net !== 'mainnet' && net !== 'signet' ? `<span>Now set to <b>${esc(net)}</b>.</span> ` : ''}<span class="muted" style="font-size:13px">Each network keeps its own vaults, and a vault stays on the network it was made on. The same keys can be used on both.</span>${others ? ' <button type="button" class="linkish" id="add-pull">Or bring a vault across from another profile\u2026</button>' : ''}`;
   const pull = $('#add-pull'); if (pull) pull.onclick = showWelcome;
 }
 // ---------- a Spark wallet, watched ----------
@@ -7313,6 +7328,7 @@ function renderSettings() {
   $$('#net-pick .opt').forEach(o => o.classList.toggle('on', o.dataset.net === store.settings.network));
   const def = store.settings.network === 'mainnet' ? ['ssl://electrum.mineracks.com:50002', 'https://mempool.mineracks.com'] : ['ssl://electrum.blockstream.info:60002', 'https://signet.mineracks.com'];
   $('#def-electrum').textContent = def[0]; $('#def-explorer').textContent = def[1];
+  { const l = $('#srv-net-line'); if (l) l.innerHTML = `These are the servers for <b>${esc(store.settings.network)}</b>, the network new vaults are made on. That choice is made where a vault is added: <button type="button" class="linkish" data-go="add">Add a holding</button>.`; }
   $('#own-servers').classList.toggle('on', !store.settings.custom);
   $('#offline-switch').classList.toggle('on', !!store.settings.offline);
   $('#records-switch').classList.toggle('on', store.settings.public_records !== false); recSettingsState();
@@ -7375,7 +7391,13 @@ $('#pc-discreet').onclick = () => pcSet({ discreet: !profile.discreet }); $('#pc
 $('#pc-switch').onclick = closeProfile;
 askTyped($('#pc-delete'), 'Delete this profile and everything in it? Its key leaves the Keychain first, then its folder. Coins stay on the chain; every record here goes. It cannot be undone.', 'delete', 'Delete this profile', async () => {
   try { const id = profile.id; await invoke('profile_close'); await invoke('profile_delete', { id }); location.reload(); } catch (e) { console.error(e); profileOpenFailed('The profile was not deleted: ' + String(e && e.message || e)); } });
-$('#net-pick').addEventListener('click', async (e) => { const o = e.target.closest('.opt'); if (!o) return; store = await invoke('settings_set', { network: o.dataset.net, custom: store.settings.custom, electrum: store.settings.electrum, explorer: store.settings.explorer }); toast('New vaults will use ' + o.dataset.net); renderSettings(); $('#welcome-net').textContent = store.settings.network; });
+async function setNewVaultNetwork(to) { store = await invoke('settings_set', { network: to, custom: store.settings.custom, electrum: store.settings.electrum, explorer: store.settings.explorer }); renderSettings(); $('#welcome-net').textContent = store.settings.network; if (typeof paintNet === 'function') paintNet(); }
+$('#net-pick').addEventListener('click', async (e) => { const o = e.target.closest('.opt'); if (!o) return; await setNewVaultNetwork(o.dataset.net); toast('New vaults will use ' + o.dataset.net); });
+$('#add-foot').addEventListener('click', async (e) => { const b = e.target.closest('#add-net [data-net]'); if (!b || b.getAttribute('aria-checked') === 'true') return;
+  const was = store.settings.network;
+  try { await setNewVaultNetwork(b.dataset.net); } catch (err) { $('#add-net-said').textContent = `Not changed: ${err}`; return; }
+  renderAdd(); $('#add-net-said').innerHTML = `Changed. <button type="button" class="linkish" id="add-net-undo">Undo</button>`;
+  $('#add-net-undo').onclick = async () => { try { await setNewVaultNetwork(was); renderAdd(); $('#add-net-said').textContent = 'Put back as it was.'; } catch (err) { $('#add-net-said').textContent = `Not changed: ${err}`; } }; });
 $('#own-servers').onclick = async () => { store = await invoke('settings_set', { network: netName(), custom: !store.settings.custom, electrum: $('#c-electrum').value, explorer: $('#c-explorer').value }); renderSettings(); };
 // Your own servers: nothing is put to use that has not answered. The fields are compared with what is saved, so the
 // button says when there is nothing to save; a server that fails its test can still be saved, but only by saying so.
